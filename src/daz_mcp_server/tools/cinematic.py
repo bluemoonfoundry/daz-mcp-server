@@ -554,10 +554,11 @@ async def daz_create_camera_path(
             - position: Dict with x, y, z coordinates (world space, cm)
             - frame: Frame number for this waypoint
             Minimum 2 waypoints required. Automatically sorted by frame.
-        easing: Requested interpolation: "linear", "smooth" (default),
-            "ease-in" or "ease-out". Validated and echoed in the result only:
-            Studio interpolates the keys with its default curve (dazpy has no
-            per-key interpolation control yet). Add waypoints to shape the move.
+        easing: How the camera moves between waypoints, on position and
+            rotation: "smooth" (default; Studio's curve: starts and stops
+            gently, no speed jump at interior waypoints), "linear" (constant
+            speed, sharp turns at waypoints), "ease-in" (starts gently, arrives
+            at speed) or "ease-out" (leaves at speed, stops gently).
         aim_at_target: Optional node label to track: the camera is aimed at
             it (a figure's eyes, a prop's centre) on every waypoint.
 
@@ -633,7 +634,8 @@ async def daz_create_camera_path(
         shot = Shot(id=sl.shot_name("move", aim_at_target, tag="path"),
                     camera=Placement(position=first.position, look_at=target),
                     lens=Lens(focal_length=cam.focal_length or 50.0),
-                    movement=Keyframed(keyframes=keys), frame_range=(first.frame, keys[-1].frame))
+                    movement=Keyframed(keyframes=keys, easing=easing.replace("-", "_")),
+                    frame_range=(first.frame, keys[-1].frame))
         apply_shot(scene, shot, camera=cam)
         return {
             "camera": camera_label,

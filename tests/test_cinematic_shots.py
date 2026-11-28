@@ -395,6 +395,34 @@ async def test_camera_path_keys_waypoints_and_tracks_target(scene):
             {"position": {"x": 1, "y": 0, "z": 0}, "frame": 5}])
 
 
+@pytest.mark.parametrize("easing, kinds, fast_start, fast_end", [
+    ("smooth", ("smooth", "smooth", "smooth"), False, False),
+    ("linear", ("linear", "linear", "linear"), False, False),
+    ("ease-in", ("hermite", "hermite", "hermite"), False, True),
+    ("ease-out", ("hermite", "hermite", "hermite"), True, False),
+])
+async def test_camera_path_applies_easing(scene, easing, kinds, fast_start, fast_end):
+    cam = scene.cameras["Camera 1"]
+    out = await cinematic.daz_create_camera_path("Camera 1", [
+        {"position": {"x": 0, "y": 160, "z": 400}, "frame": 0},
+        {"position": {"x": 50, "y": 160, "z": 350}, "frame": 30},
+        {"position": {"x": 100, "y": 160, "z": 300}, "frame": 60},
+    ], easing=easing)
+    (call,) = cam.call("set_transform_key_interpolation")
+    _, frames, applied, options = call
+    assert list(frames) == [0, 30, 60] and tuple(applied) == kinds
+    assert options == {"rotation": False, "fast_start": fast_start, "fast_end": fast_end}
+    assert out["easing"] == easing
+    assert out["shot"]["movement"]["easing"] == easing.replace("-", "_")
+
+
+async def test_camera_path_rejects_unknown_easing(scene):
+    with pytest.raises(ToolError, match="Invalid easing"):
+        await cinematic.daz_create_camera_path("Camera 1", [
+            {"position": {"x": 0, "y": 0, "z": 0}, "frame": 0},
+            {"position": {"x": 1, "y": 0, "z": 0}, "frame": 5}], easing="bouncy")
+
+
 @pytest.mark.parametrize("scene_type,ids", [
     ("conversation", ["OTS_Bob_over_Alice", "OTS_Alice_over_Bob"]),
     ("dining", ["MST_Alice-Bob", "OTS_Bob_over_Alice"]),

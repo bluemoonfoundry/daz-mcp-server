@@ -274,6 +274,9 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_create_camera_path` applies `easing` (linear, smooth, ease-in,
+  ease-out) to the camera's position and rotation keys. It used to validate
+  the value and then ignore it.
 - One dazpy configuration and lifecycle. The sync client (scene tools) and
   the async client (jobs, renders) now take the same host, port, timeout and
   token handling; the sync client is closed when the server shuts down; and
