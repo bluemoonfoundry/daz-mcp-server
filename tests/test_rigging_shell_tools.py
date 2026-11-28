@@ -192,12 +192,9 @@ def test_skin_weight_script_skips_inherited_keys():
     import re
     from daz_mcp_server._registry import _REGISTRY
     script = _REGISTRY["vangard-set-skin-weights"][1]
-    loops = re.findall(r"for \(var (\w+) in (\w+)\)[^
-]*
-?[^
-]*", script)
-    assert loops
-    for var, obj, in [(m[0], m[1]) for m in loops]:
+    loops = re.findall(r"for \(var (\w+) in (\w+)\)", script)
+    assert len(loops) >= 5
+    for var, obj in loops:
         assert f"own({obj}, {var})" in script, (var, obj)
     assert " in maps)" not in script
 
