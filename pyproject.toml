@@ -82,9 +82,9 @@ disable = ["broad-exception-caught", "too-many-arguments", "too-many-positional-
 
 # redefined-outer-name and unused-argument are NOT disabled here. In tests/ they
 # are overwhelmingly the standard pytest-fixture-as-parameter idiom (e.g. every
-# test taking `live_client`), but in src/ a handful of hits are real -- e.g.
-# daz_browse_category's `sort_by` parameter is accepted but never passed through
-# to the underlying call. Blanket-disabling repo-wide would hide those. See
+# test taking `live_client`), but in src/ a handful of hits have been real -- e.g.
+# daz_browse_category once accepted `sort_by` and never applied it (fixed in
+# a4m.17). Blanket-disabling repo-wide would hide those. See
 # pylint.yml, which scopes the two test-idiom disables to tests/ only.
 # daz-mcp-server-r13 audited every src/ unused-argument hit: all were real,
 # already fixed or tracked as their own bugs (daz-mcp-server-skr, -i2l).

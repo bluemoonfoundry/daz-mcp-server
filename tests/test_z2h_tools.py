@@ -70,6 +70,20 @@ async def test_list_and_browse_categories(scene):
                              "full_path": "D:/Lib/People/Hero.duf"}
 
 
+async def test_browse_category_sort_by(scene, monkeypatch):
+    """sort_by is applied: name (case-insensitive) or full path (a4m.17)."""
+    files = [ContentFile("zeta", "zeta.duf", "A:/Lib/zeta.duf"),
+             ContentFile("Alpha", "Alpha.duf", "C:/Lib/Alpha.duf"),
+             ContentFile("beta", "beta.duf", "B:/Lib/beta.duf")]
+    monkeypatch.setattr(scene, "content_files", lambda category: list(files))
+    r = await content.daz_browse_category("People")
+    assert [i["name"] for i in r["items"]] == ["Alpha", "beta", "zeta"]
+    r = await content.daz_browse_category("People", sort_by="path")
+    assert [i["name"] for i in r["items"]] == ["zeta", "beta", "Alpha"]
+    with pytest.raises(ToolError, match="sort_by"):
+        await content.daz_browse_category("People", sort_by="size")
+
+
 async def test_save_prop_asset(scene):
     r = await content.daz_save_prop_asset("Genesis 9", "D:/Lib/Props/x.duf", vendor_name="Me",
                                           smart_parent=True)

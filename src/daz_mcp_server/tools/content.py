@@ -5,7 +5,7 @@ import asyncio
 import json as _json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from dazpy.exceptions import DazError
@@ -48,8 +48,7 @@ async def daz_list_categories(parent_path: str = "") -> dict[str, Any]:
 @mcp.tool(annotations=READ_ONLY)
 async def daz_browse_category(
     category_path: str,
-    sort_by: str = "name",  # pylint: disable=unused-argument
-    # Only "name" is currently supported; see docstring below.
+    sort_by: Literal["name", "path"] = "name",
 ) -> dict[str, Any]:
     """List .duf content files in a content library category path.
 
@@ -57,13 +56,19 @@ async def daz_browse_category(
 
     Args:
         category_path: Relative path within content directories (e.g. "People/Genesis 9/Hair").
-        sort_by: Sort order — only "name" is currently supported (alphabetical).
+        sort_by: "name" (case-insensitive by display name, default) or "path"
+            (by full path, which groups items by content directory).
 
     Returns:
         Dict with category, items (list of {name, filename, full_path}), and count.
     """
+    sort_keys = {"name": lambda f: (f.name.casefold(), f.full_path.casefold()),
+                 "path": lambda f: f.full_path.casefold()}
+    if sort_by not in sort_keys:
+        raise ToolError(f"sort_by must be one of {', '.join(sort_keys)}; got {sort_by!r}")
+
     def _run() -> dict[str, Any]:
-        files = get_scene().content_files(category_path)
+        files = sorted(get_scene().content_files(category_path), key=sort_keys[sort_by])
         return {"category": category_path or "/", "count": len(files),
                 "items": [{"name": f.name, "filename": f.filename, "full_path": f.full_path}
                           for f in files]}
