@@ -27,8 +27,8 @@ from .._errors import handle_dazpy_error, run_tool
 # keeps running. A wait that runs out returns the current status and a hint
 # to call again.
 OBSERVE_WAIT_SECONDS = 25
-# How long the synchronous render tools wait before handing back the
-# request id of a render that is still running.
+# How long the synchronous tools (renders, dForce simulation, recipe render)
+# wait before handing back the request id of a job that is still running.
 SYNC_WAIT_SECONDS = float(os.environ.get("DAZ_MCP_SYNC_WAIT_SECONDS", "300"))
 # Longest single server long-poll inside one wait, so progress can be
 # reported between polls.
@@ -48,7 +48,7 @@ class StillRunningError(ToolError):
             f"running in DAZ Studio: collect it with daz_get_request_result("
             f"{request_id!r}) or daz_observe_job({request_id!r}, 'result'), or "
             "stop it with daz_cancel_request. Set DAZ_MCP_SYNC_WAIT_SECONDS to "
-            "make the synchronous render tools wait longer."
+            "make the synchronous tools wait longer."
         )
         self.request_id = request_id
         self.state = state

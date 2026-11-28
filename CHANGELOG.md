@@ -71,6 +71,15 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_run_dforce_simulation` and `daz_recipe_render` no longer block inside
+  one long dazpy call. They submit async jobs and wait for them with MCP
+  progress notifications, up to `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300 s).
+  A simulation still running after that returns an error naming its request
+  id (as the render tools do); the result now also carries `request_id`.
+  `daz_recipe_render` returns each shot with a `status`; shots still
+  rendering come back with `done: false`, `pending` request ids and a hint
+  to collect them with `daz_observe_job`, and a failed shot is reported on
+  that shot instead of failing the whole call.
 - `tools/cinematic.py` (23 tools, 2.7k lines) is split into
   `tools/cinematic_camera.py`, `cinematic_performance.py`, `cinematic_look.py`
   and `node_config.py`. Tool names and the `cinematic` domain are unchanged;

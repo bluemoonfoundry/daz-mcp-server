@@ -7,16 +7,19 @@ data the model can act on instead of ``ToolError``.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from dazpy import recipe as dz_recipe
-from fastmcp.exceptions import ResourceError
+from fastmcp.exceptions import ResourceError, ToolError
 from dazpy.exceptions import RecipeNotAppliedError, RecipeValidationError
 
 from .._annotations import CREATE, EDIT, READ_ONLY
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error
 from .._mcp import mcp
+from . import render
+from .render import StillRunningError, daz_wait_for_request
 
 _DEFAULT_TAG = {"default"}
 
@@ -180,16 +183,59 @@ async def daz_recipe_render(
     """Render the recipe's shots (all, or the shot ids in ``shots``).
 
     Last step of validate -> plan -> apply -> render.  Returns
-    ``{shots: [{id, camera, output, ...}]}``.  Refuses with
+    ``{shots: [{shot_id, camera_label, output, status, result}]}``.  Waits up to
+    DAZ_MCP_SYNC_WAIT_SECONDS (default 300) in all; shots still rendering then
+    come back with their status and ``done: false``, ``pending`` (request ids)
+    and a ``hint``: collect each with ``daz_observe_job(id, 'result')``.  A shot
+    that fails has ``status: failed`` and ``result.error``.  Refuses with
     ``{ok: false, reason, observe}`` when the recipe is not applied, has pending
     changes or conflicts, or a shot camera was changed by hand; apply first, or
     pass ``force=True`` to render the scene as it is.
     """
-    def _run() -> dict:
-        out = dz_recipe.render(recipe, get_scene(), shots=shots, force=force)
+    def _submit() -> dict:
+        out = dz_recipe.render(recipe, get_scene(), shots=shots, force=force, wait=False)
         return {"shots": [s.to_dict() for s in out]}
 
-    return await _call(_run)
+    submitted = await _call(_submit)
+    if "shots" not in submitted:
+        return submitted  # {ok: false, ...}: fixable, nothing rendered
+    return await _wait_for_shots(submitted["shots"])
+
+
+async def _wait_for_shots(shot_dicts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Wait for each submitted shot render within one SYNC_WAIT_SECONDS budget."""
+    deadline = time.monotonic() + render.SYNC_WAIT_SECONDS
+    pending: list[str] = []
+    for shot in shot_dicts:
+        result = shot.setdefault("result", {})
+        request_id = result.get("request_id")
+        if not request_id:
+            continue
+        try:
+            done = await daz_wait_for_request(
+                request_id, poll_interval_seconds=2.0,
+                timeout_seconds=max(0.0, deadline - time.monotonic()))
+        except StillRunningError as e:
+            shot["status"] = e.state
+            pending.append(request_id)
+            continue
+        except ToolError as e:
+            shot["status"] = "failed"
+            result.update(success=False, error=str(e))
+            continue
+        shot["status"] = done.get("status", "completed")
+        if done.get("duration_ms") is not None:
+            result["duration_ms"] = done["duration_ms"]
+        if isinstance(done.get("result"), dict):
+            result.update({k: v for k, v in done["result"].items()
+                           if k in ("file_size_bytes", "output_path", "duration_ms")})
+    out: dict[str, Any] = {"shots": shot_dicts}
+    if pending:
+        out.update(done=False, pending=pending, hint=(
+            f"{len(pending)} shot(s) are still rendering in DAZ Studio. Collect each with "
+            "daz_observe_job(request_id, 'result'), or stop it with daz_observe_job("
+            "request_id, 'cancel')."))
+    return out
 
 
 @mcp.resource("daz://recipe/schema")

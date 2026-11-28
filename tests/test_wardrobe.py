@@ -86,6 +86,7 @@ class FakeScene:
         self.sim_calls = []
         self.exports = []
         self.select_all_calls = []
+        self.sim_waits = []
 
     def resolve_node(self, ref):
         for n in self.nodes.values():
@@ -95,6 +96,8 @@ class FakeScene:
 
     def run_dforce_simulation(self, nodes=None, *, wait=True, **_):
         self.sim_calls.append([n.label for n in nodes] if nodes else None)
+        self.sim_waits.append(wait)
+        return None if wait else f"job-{len(self.sim_calls)}"
 
     def select_all(self, on=True):
         self.select_all_calls.append(on)
@@ -163,11 +166,53 @@ async def test_figure_info(scene):
     assert [m["name"] for m in r["active_morphs"]] == ["Smile"]
 
 
-async def test_run_dforce_simulation(scene):
+@pytest.fixture()
+def sim_wait(monkeypatch):
+    """Stand-in for render.daz_wait_for_request: records the waits, returns *result*."""
+    state = SimpleNamespace(calls=[], result={"status": "completed", "result": {"error": None}})
+
+    async def fake_wait(request_id, poll_interval_seconds=5.0, timeout_seconds=None):
+        state.calls.append(request_id)
+        if isinstance(state.result, Exception):
+            raise state.result
+        return state.result
+
+    monkeypatch.setattr(wardrobe, "daz_wait_for_request", fake_wait)
+    return state
+
+
+async def test_run_dforce_simulation(scene, sim_wait):
     r = await wardrobe.daz_run_dforce_simulation("Shirt")
     assert scene.sim_calls == [["Shirt"]] and r["node"] == "Shirt"
     r = await wardrobe.daz_run_dforce_simulation()
     assert scene.sim_calls[-1] is None and r["node"] == "all simulatable nodes"
+
+
+async def test_run_dforce_simulation_submits_async_and_waits(scene, sim_wait):
+    """The sim runs as an async job so the wait is bounded and reports progress (a4m.24)."""
+    r = await wardrobe.daz_run_dforce_simulation("Shirt")
+    assert scene.sim_waits == [False]
+    assert sim_wait.calls == ["job-1"]
+    assert r == {"success": True, "node": "Shirt", "request_id": "job-1"}
+
+
+async def test_run_dforce_simulation_engine_error(scene, sim_wait):
+    sim_wait.result = {"status": "completed", "result": {"error": "no_active_engine"}}
+    with pytest.raises(ToolError, match="dForce simulation failed: no_active_engine"):
+        await wardrobe.daz_run_dforce_simulation()
+
+
+async def test_run_dforce_simulation_still_running_names_the_job(scene, sim_wait):
+    from daz_mcp_server.tools.render import StillRunningError
+    sim_wait.result = StillRunningError("job-1", "running", 300)
+    with pytest.raises(StillRunningError, match="job-1"):
+        await wardrobe.daz_run_dforce_simulation()
+
+
+async def test_run_dforce_simulation_cancelled(scene, sim_wait):
+    sim_wait.result = {"status": "cancelled"}
+    r = await wardrobe.daz_run_dforce_simulation()
+    assert r["success"] is False and r["status"] == "cancelled" and r["request_id"] == "job-1"
 
 
 async def test_export_selected_nodes(scene):

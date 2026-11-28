@@ -10,6 +10,7 @@ from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool
+from .render import daz_wait_for_request
 
 
 
@@ -408,18 +409,33 @@ async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, 
         node_label: Display label of the clothing or hair node to simulate.
             When omitted the entire scene is simulated.
 
+    The simulation runs as an async job; this call waits for it (reporting
+    progress) for up to DAZ_MCP_SYNC_WAIT_SECONDS (default 300). If it is
+    still running then, the error names the request id: collect the result
+    with daz_get_request_result or stop it with daz_cancel_request.
+
     Returns:
         Dict with keys:
-        - success: true on success
+        - success: true on success (false if the job was cancelled)
         - node: node label that was targeted, or "all simulatable nodes"
+        - request_id: the simulation job's request id
     """
-    def _run() -> dict[str, Any]:
+    target = node_label or "all simulatable nodes"
+
+    def _submit() -> str:
         scene = get_scene()
         nodes = [scene.resolve_node(node_label)] if node_label else None
-        scene.run_dforce_simulation(nodes, wait=True)
-        return {"success": True, "node": node_label or "all simulatable nodes"}
+        return scene.run_dforce_simulation(nodes, wait=False)
 
-    return await run_tool(_run)
+    request_id = await run_tool(_submit)
+    result = await daz_wait_for_request(request_id, poll_interval_seconds=2.0)
+    if result.get("status") == "cancelled":
+        return {"success": False, "node": target, "status": "cancelled",
+                "request_id": request_id}
+    error = (result.get("result") or {}).get("error")
+    if error:
+        raise ToolError(f"dForce simulation failed: {error}")
+    return {"success": True, "node": target, "request_id": request_id}
 
 
 
