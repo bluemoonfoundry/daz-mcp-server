@@ -220,6 +220,9 @@ def drive_wearable_preset_save(output_path: str, dialog_timeout: float = 30.0) -
 # 2026-09-19): its Accept button responds to UIA Invoke().
 _CREATE_NEW_ITEM_ACCEPT_BTN = "App.CreateNewItemDlg.BasicDlgButtonGrpBox.BasicDlgAcceptDialogBtn"
 _STRAND_HAIR_DLG_TITLE = "Create New Strand-Based Hair"
+# DzNewGeometryShellAction's dialog: same Qt dialog class, no fields to fill
+# (confirmed live on DS6, fork commit e8767d2).
+_GEOMETRY_SHELL_DLG_TITLE = "Create New Geometry Shell"
 
 
 def _drive_create_new_item_dialog(dialog_title: str, dialog_timeout: float) -> None:
@@ -234,3 +237,8 @@ def _drive_create_new_item_dialog(dialog_title: str, dialog_timeout: float) -> N
 def drive_strand_hair_create(dialog_timeout: float = 30.0) -> None:
     """Confirm Studio's "Create New Strand-Based Hair" dialog."""
     _drive_create_new_item_dialog(_STRAND_HAIR_DLG_TITLE, dialog_timeout)
+
+
+def drive_geometry_shell_create(dialog_timeout: float = 30.0) -> None:
+    """Confirm Studio's "Create New Geometry Shell" dialog."""
+    _drive_create_new_item_dialog(_GEOMETRY_SHELL_DLG_TITLE, dialog_timeout)

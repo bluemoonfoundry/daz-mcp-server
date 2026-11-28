@@ -39,6 +39,7 @@ from .tools.content import *  # noqa: F401,F403
 from .tools.cinematic import *  # noqa: F401,F403
 from .tools.wardrobe import *  # noqa: F401,F403
 from .tools.hair import *  # noqa: F401,F403
+from .tools.shell import *  # noqa: F401,F403
 
 
 def main() -> None:

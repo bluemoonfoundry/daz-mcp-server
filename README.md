@@ -134,7 +134,7 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 162 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 168 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous render tools (`daz_render`, `daz_render_animation`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
@@ -169,9 +169,9 @@ To add only the detailed tools a task needs, list tool domains after the
 profile: `DAZ_MCP_PROFILE=desktop,render,camera` is the desktop profile plus
 the render and camera/light tools (domains alone, e.g. `render`, start from
 `compact`). Domains: `scene` (nodes, transforms, spatial queries), `figure`
-(posing, morphs, expressions), `camera` (cameras and lights), `render`,
+(posing, morphs, expressions, rigging), `camera` (cameras and lights), `render`,
 `animation`, `cinematic` (shots, staging, light sequences), `materials`,
-`wardrobe` (fitting, dForce, hair, exports), `content` (library, assets) and
+`wardrobe` (fitting, dForce, hair, geometry shells, exports), `content` (library, assets) and
 `scripting` (script execution and inspection utilities).
 
 All low-level primitives are available for development and unusual scene
@@ -3705,7 +3705,7 @@ daz-mcp-server/
 │       ├── spatial.py         # World position, bounding box, distance, layout (7 tools)
 │       ├── transform.py       # Node properties, batch ops, visibility, selection (8 tools)
 │       ├── scene.py           # Load/save, hierarchy, checkpoints (11 tools)
-│       ├── figure.py          # Posing, look-at, IK, interaction, pose library (8 tools)
+│       ├── figure.py          # Posing, look-at, IK, interaction, pose library, rigging (10 tools)
 │       ├── morph.py           # Morphs, emotions, body language, gaze (7 tools)
 │       ├── camera_light.py    # Cameras, lights, presets, mood/time-of-day (15 tools)
 │       ├── render.py          # Sync/async render, batch, animation export, preview (18 tools)
@@ -3715,6 +3715,7 @@ daz-mcp-server/
 │       ├── content.py         # Content browser, search, compatibility (8 tools)
 │       ├── cinematic.py       # Shot sequences, camera paths, storyboard (23 tools)
 │       ├── hair.py            # Strand-based hair (2 tools)
+│       ├── shell.py           # Geometry shells and their face-group visibility (4 tools)
 │       └── wardrobe.py        # Clothing, dForce, subdivision, export (16 tools)
 ├── tests/
 │   └── test_server.py         # Test suite with respx mocks
@@ -3726,7 +3727,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (162 tools registered; 10 visible in the default `compact` profile, 23 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (168 tools registered; 10 visible in the default `compact` profile, 23 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

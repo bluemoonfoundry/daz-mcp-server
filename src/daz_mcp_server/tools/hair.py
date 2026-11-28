@@ -55,8 +55,10 @@ async def daz_create_strand_hair(
 
     Workflow:
     1. Call this tool. It returns ``{"request_id": ..., "status": "queued"}``.
-    2. Tell the user: "DAZ Studio is showing a confirmation dialog — please
-       click it in the DAZ Studio window."
+    2. Tell the user straight away: "DAZ Studio is showing a confirmation
+       dialog — please click it now in the DAZ Studio window." A modal dialog
+       left open can crash Studio (Bug-Katalog #6), and ``daz_status`` may
+       still report it running afterwards.
     3. Poll ``daz_get_request_status(request_id)`` until it's no longer
        "running"/"queued", or use ``daz_get_request_result(request_id,
        wait=true)`` to long-poll for the final result.

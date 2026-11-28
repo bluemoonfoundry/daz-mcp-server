@@ -57,6 +57,18 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 - `scripts/profile_budget.py` prints each profile's tool-list size, and
   `tests/test_profile_budget.py` holds the context budgets CI enforces.
 
+- Rigging tools (Bug-Katalog #30, from fork commit 31475bb):
+  `daz_create_child_bone` adds a bone under an existing bone of a figure, and
+  `daz_set_skin_weights` writes dense or sparse per-vertex weights for one or
+  more bones. Both re-normalize the skin binding, without which Studio ignores
+  weights added at runtime.
+- Geometry shell tools (Bug-Katalog #31/#35, from fork commits e8767d2 and
+  b275241), in the new `tools/shell.py`: `daz_create_geometry_shell` (clicks
+  Studio's confirmation dialog through Windows UI Automation by default),
+  `daz_list_geometry_shells`, and `daz_get_shell_visibility` /
+  `daz_set_shell_visibility` to show or hide a shell's face groups, the only
+  per-face-group visibility scripts can reach.
+
 ### Changed
 
 - The `Example:` sections of the expert tools' descriptions moved to the
@@ -257,7 +269,8 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   `daz_run_script_job`, which is now the only file-job tool in the compact
   profile (nine tools). Use `daz_run_script_job(script_file, parameters,
   report_file)`, or `daz_execute_file_async` in the expert profile. `expert`
-  now lists 162 tools (with `daz_preview`).
+  now lists 168 tools (with `daz_preview` and the rigging and geometry shell
+  tools).
 
 ### Fixed
 

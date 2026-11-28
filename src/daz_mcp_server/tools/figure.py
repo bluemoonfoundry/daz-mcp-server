@@ -1,7 +1,7 @@
 """Figure/character MCP tools for DAZ Studio.
 
 Covers look-at helpers, reach-toward IK, interactive posing, pose reset,
-and pose file save/load via dazpy.
+pose file save/load via dazpy, and rigging (child bones, skin weights).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from fastmcp.exceptions import ToolError
 
 from dazpy import DazPose
 
-from .._annotations import DESTRUCTIVE, EDIT
+from .._annotations import CREATE, DESTRUCTIVE, EDIT
 from .._mcp import mcp, _execute_by_id
 from .._client import get_scene, run_dazpy
 from .._emotions import resolve_bone
@@ -482,3 +482,80 @@ async def daz_erc_freeze(
         payload["freezeNodes"] = freeze_nodes
     # Stays a registered script: dazpy has no ERC (DzERCLink) editing API.
     return await _execute_by_id("vangard-erc-freeze", payload)
+
+
+# ---------------------------------------------------------------------------
+# Rigging: child bones and skin weights (Bug-Katalog #30)
+# ---------------------------------------------------------------------------
+# Registered scripts: dazpy has no skin-binding or bone-creation API. Both
+# scripts end with DzSkinBinding.checkAndNormalize(): without it the deformer
+# silently ignores a runtime-added bone binding's weights (found live; not in
+# the SDK docs). Weight maps use the BASE (un-subdivided) vertex count.
+
+
+def _vec3(name: str, value: list[float] | None) -> None:
+    if value is not None and len(value) != 3:
+        raise ToolError(f"{name} must have exactly 3 values [x, y, z], got {value!r}")
+
+
+@mcp.tool(annotations=CREATE)
+async def daz_create_child_bone(
+    parent_label: str,
+    name: str,
+    origin: list[float],
+    endpoint: list[float] | None = None,
+) -> dict[str, Any]:
+    """Add a new bone under an existing bone of a figure, ready for skin weights.
+
+    The bone gets an empty skin binding, so rotating it does nothing until
+    ``daz_set_skin_weights`` assigns vertices to it. The bind-pose origin is
+    not memorized (Joint Editor > Memorize Rigging does that).
+
+    Args:
+        parent_label: The existing bone (label, name, elementID or
+            ``Figure/bone`` path, e.g. ``"Genesis 9/head"``). It must belong to
+            a figure, not a prop.
+        name: Name and label of the new bone, e.g. ``"hairTail1"``.
+        origin: ``[x, y, z]`` bind-pose origin in figure space, cm.
+        endpoint: ``[x, y, z]`` bind-pose end point (default: 5 cm above origin).
+
+    Returns:
+        success, figure, parent, bone, elementID, vertexCount (the base-mesh
+        vertex count to size dense weights to), origin and endpoint.
+    """
+    _vec3("origin", origin)
+    _vec3("endpoint", endpoint)
+    payload: dict[str, Any] = {"parentLabel": parent_label, "name": name, "origin": origin}
+    if endpoint is not None:
+        payload["endpoint"] = endpoint
+    return await _execute_by_id("vangard-create-child-bone", payload)
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_set_skin_weights(
+    figure_label: str,
+    bone_weights: dict[str, Any],
+) -> dict[str, Any]:
+    """Write per-vertex skin weights for one or more bones of a figure.
+
+    After writing, Studio re-normalizes every touched vertex so its weights
+    across all bones sum to 1 (lowering the other bones' weights there): no
+    need to zero the parent bone first, but the change to the other bones'
+    weights is permanent. Missing bone bindings are created.
+
+    Args:
+        figure_label: The figure (label, name, elementID or path); not a prop.
+        bone_weights: Bone name to either a dense list with one weight per
+            base-mesh vertex (``vertexCount`` from ``daz_create_child_bone`` or
+            ``daz_get_figure_info``) or a sparse ``{"<vertex index>": weight}``
+            map. Indices are base (un-subdivided) mesh vertices.
+
+    Returns:
+        success, figure, vertexCount, updated (``[{bone, weightsSet}]``) and
+        errors: unknown bones, out-of-range indices or wrong-length lists,
+        which are skipped without failing the call, so check it.
+    """
+    return await _execute_by_id("vangard-set-skin-weights", {
+        "figureLabel": figure_label,
+        "boneWeights": bone_weights,
+    })
