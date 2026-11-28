@@ -241,6 +241,12 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- One dazpy configuration and lifecycle. The sync client (scene tools) and
+  the async client (jobs, renders) now take the same host, port, timeout and
+  token handling; the sync client is closed when the server shuts down; and
+  sync dazpy calls run one at a time, since its `requests.Session` is not
+  thread-safe (concurrent scene tools previously shared it across worker
+  threads).
 - Camera renders (`daz_render_with_camera`, `daz_batch_render_cameras`,
   `daz_preview`) reject an unknown camera, listing the scene's cameras.
   `/render` silently rendered from the current camera instead.

@@ -17,11 +17,10 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from ._client import (
-    DAZ_API_TOKEN,
     CONTENT_BROWSER_URL,
-    DAZ_HOST,
-    DAZ_PORT,
     DAZ_TIMEOUT,
+    close_daz_client,
+    daz_client_options,
     get_async_daz_client,
     set_async_daz_client,
     set_content_browser_client,
@@ -165,22 +164,21 @@ async def _execute_render_batch(body: dict[str, Any],
 @asynccontextmanager
 async def _lifespan(server: FastMCP):  # pylint: disable=unused-argument
     # `server` is required by FastMCP's lifespan callback signature.
-    async with AsyncDazClient(
-        host=DAZ_HOST,
-        port=DAZ_PORT,
-        token=DAZ_API_TOKEN,
-        timeout=DAZ_TIMEOUT,
-        on_version_check=_compat.record,
-    ) as client:
-        set_async_daz_client(client)
-        await _register_scripts(client)
-        async with httpx.AsyncClient(
-            base_url=CONTENT_BROWSER_URL, timeout=DAZ_TIMEOUT
-        ) as cb_client:
-            set_content_browser_client(cb_client)
-            yield
-        set_content_browser_client(None)
-    set_async_daz_client(None)
+    try:
+        async with AsyncDazClient(**daz_client_options()) as client:
+            set_async_daz_client(client)
+            await _register_scripts(client)
+            async with httpx.AsyncClient(
+                base_url=CONTENT_BROWSER_URL, timeout=DAZ_TIMEOUT
+            ) as cb_client:
+                set_content_browser_client(cb_client)
+                yield
+            set_content_browser_client(None)
+        set_async_daz_client(None)
+    finally:
+        # The sync client is created on first use by a scene tool; close its
+        # connection pool with the server.
+        close_daz_client()
 
 
 # version: what MCP clients see in serverInfo (without it FastMCP reports its own version).
