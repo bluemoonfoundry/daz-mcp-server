@@ -11,6 +11,7 @@ from fastmcp.exceptions import ToolError
 
 from dazpy.exceptions import MaterialError
 
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool
@@ -62,7 +63,7 @@ def extract_preset_map_paths(preset_path: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_materials(node_label: str) -> dict[str, Any]:
     """List all material zones on a scene node.
 
@@ -98,7 +99,7 @@ async def daz_list_materials(node_label: str) -> dict[str, Any]:
     return await _material_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_material(node_label: str, material_name: str) -> dict[str, Any]:
     """Get all properties of a named material zone on a node.
 
@@ -135,7 +136,7 @@ async def daz_get_material(node_label: str, material_name: str) -> dict[str, Any
     return await _material_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_material_property(
     node_label: str,
     material_name: str,
@@ -182,7 +183,7 @@ async def daz_set_material_property(
     return await _material_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_apply_material_preset(
     node_label: str,
     preset_path: str,
@@ -235,7 +236,7 @@ async def daz_apply_material_preset(
     return await _material_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_convert_to_iray_uber(
     node_label: str, preset_path: str | None = None
 ) -> dict[str, Any]:
@@ -297,7 +298,7 @@ async def daz_convert_to_iray_uber(
     return await _material_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_copy_material(
     source_node: str,
     source_material_name: str,

@@ -11,6 +11,7 @@ import httpx
 from dazpy.exceptions import DazError
 from fastmcp.exceptions import ToolError
 
+from .._annotations import CREATE, DESTRUCTIVE, READ_ONLY
 from .._mcp import mcp, _execute_by_id_async
 from .._client import get_content_browser_client, get_scene, CONTENT_BROWSER_URL
 from .._errors import run_tool
@@ -22,7 +23,7 @@ from .. import _ui_automation
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_categories(parent_path: str = "") -> dict[str, Any]:
     """List content library category subdirectories under a parent path.
 
@@ -48,7 +49,7 @@ async def daz_list_categories(parent_path: str = "") -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_browse_category(
     category_path: str,
     sort_by: str = "name",  # pylint: disable=unused-argument
@@ -78,7 +79,7 @@ async def daz_browse_category(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_content_info(file_path: str) -> dict[str, Any]:
     """Read metadata from a .duf content file without loading it into the scene.
 
@@ -143,7 +144,7 @@ async def daz_get_content_info(file_path: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_search_content(query: str, max_results: int = 10) -> dict[str, Any]:
     """Search the DAZ product catalog using semantic vector search.
 
@@ -177,7 +178,7 @@ async def daz_search_content(query: str, max_results: int = 10) -> dict[str, Any
     return response.json()
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_load_product(product_name: str) -> dict[str, Any]:
     """Find a DAZ product by name and load it into the current scene.
 
@@ -245,7 +246,7 @@ async def daz_load_product(product_name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_check_compatibility(asset_path: str, figure_label: str) -> dict[str, Any]:
     """Check if an asset is compatible with the specified figure generation.
 
@@ -276,7 +277,7 @@ async def daz_check_compatibility(asset_path: str, figure_label: str) -> dict[st
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_prop_asset(
     node_label: str,
     output_path: str,
@@ -380,7 +381,7 @@ async def daz_save_prop_asset(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_wearable_preset(
     figure_label: str,
     output_path: str,

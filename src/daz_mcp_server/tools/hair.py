@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from .._annotations import CREATE, READ_ONLY
 from .. import _ui_automation
 from .._client import get_scene
 from .._errors import run_tool
@@ -32,7 +33,7 @@ from .._mcp import mcp, _execute_by_id_async
 from .render import daz_wait_for_request
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_strand_hair(
     target_node_label: str,
     auto_confirm: bool = False,
@@ -100,7 +101,7 @@ async def daz_create_strand_hair(
                                       timeout_seconds=dialog_timeout + 60)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_strand_hair_nodes() -> dict[str, Any]:
     """List every Strand-Based Hair node in the scene.
 

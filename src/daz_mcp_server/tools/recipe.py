@@ -12,6 +12,7 @@ from typing import Any
 from dazpy import recipe as dz_recipe
 from dazpy.exceptions import RecipeNotAppliedError, RecipeValidationError
 
+from .._annotations import CREATE, EDIT, READ_ONLY
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error
 from .._mcp import mcp
@@ -92,7 +93,7 @@ async def _call(fn) -> dict[str, Any]:
         raise  # unreachable: handle_dazpy_error always raises
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 @_with_v2_help
 async def daz_recipe_validate(recipe: dict[str, Any]) -> dict[str, Any]:
     """Validate a scene recipe and check that the files it references exist.
@@ -108,7 +109,7 @@ async def daz_recipe_validate(recipe: dict[str, Any]) -> dict[str, Any]:
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 @_with_conflict_help
 @_with_v2_help
 async def daz_recipe_plan(
@@ -129,7 +130,7 @@ async def daz_recipe_plan(
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=EDIT)
 @_with_conflict_help
 @_with_v2_help
 async def daz_recipe_apply(
@@ -153,7 +154,7 @@ async def daz_recipe_apply(
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 async def daz_recipe_observe(recipe: dict[str, Any]) -> dict[str, Any]:
     """Compare the scene with a recipe without changing anything.
 
@@ -167,7 +168,7 @@ async def daz_recipe_observe(recipe: dict[str, Any]) -> dict[str, Any]:
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=CREATE)
 async def daz_recipe_render(
     recipe: dict[str, Any],
     shots: list[str] | None = None,

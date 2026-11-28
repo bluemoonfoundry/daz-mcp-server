@@ -14,6 +14,7 @@ from dazpy.shots import CAMERA_ANGLES, Framing, Lens, Placement, Shot, apply_sho
 from dazpy import DazRenderSettings
 from dazpy.exceptions import PropertyNotFoundError
 
+from .._annotations import CREATE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_daz_client, get_scene
 from .._errors import run_tool
@@ -164,7 +165,7 @@ def _apply_lighting_preset(preset: str, subject_label: str | None) -> dict[str, 
             "unchanged (no environment node yet; it is created by the first Iray render)"}
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_active_camera(camera_label: str) -> dict[str, Any]:
     """Set which camera is active in the DAZ Studio viewport.
 
@@ -203,7 +204,7 @@ async def daz_set_active_camera(camera_label: str) -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_orbit_camera_around(
     camera_label: str,
     target_label: str,
@@ -271,7 +272,7 @@ async def daz_orbit_camera_around(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_frame_camera_to_node(
     camera_label: str,
     node_label: str,
@@ -337,7 +338,7 @@ async def daz_frame_camera_to_node(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_save_camera_preset(camera_label: str) -> dict[str, Any]:
     """Save camera position and rotation as preset data.
 
@@ -383,7 +384,7 @@ async def daz_save_camera_preset(camera_label: str) -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_load_camera_preset(camera_label: str, preset: dict[str, Any]) -> dict[str, Any]:
     """Restore camera position and rotation from preset data.
 
@@ -435,7 +436,7 @@ async def daz_load_camera_preset(camera_label: str, preset: dict[str, Any]) -> d
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_apply_lighting_preset(
     preset: str,
     subject_label: str | None = None,
@@ -480,7 +481,7 @@ async def daz_apply_lighting_preset(
     return await run_tool(lambda: _apply_lighting_preset(preset, subject_label))
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_apply_composition_rule(
     camera_label: str,
     subject_label: str,
@@ -529,7 +530,7 @@ async def daz_apply_composition_rule(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_frame_shot(
     camera_label: str,
     subject_label: str,
@@ -583,7 +584,7 @@ async def daz_frame_shot(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_apply_camera_angle(
     camera_label: str,
     subject_label: str,
@@ -650,7 +651,7 @@ async def daz_apply_camera_angle(
 # Light listing / creation (dazpy-migrated + registered script)
 # ---------------------------------------------------------------------------
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_list_lights() -> dict[str, Any]:
     """List all lights currently in the scene.
 
@@ -683,7 +684,7 @@ async def daz_list_lights() -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_light(
     light_type: str,
     label: str,
@@ -744,7 +745,7 @@ async def daz_create_light(
     return await run_tool(_run)
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_list_cameras() -> dict[str, Any]:
     """List all cameras currently in the scene.
 
@@ -771,7 +772,7 @@ async def daz_list_cameras() -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_camera(
     label: str,
     x: float = 0.0,
@@ -820,7 +821,7 @@ async def daz_create_camera(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_mood_lighting(
     mood: str,
     figure_label: str | None = None,  # pylint: disable=unused-argument
@@ -864,7 +865,7 @@ async def daz_set_mood_lighting(
             "color": list(preset["color"])}
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_apply_time_of_day(
     time_of_day: str,
     figure_label: str | None = None,  # pylint: disable=unused-argument

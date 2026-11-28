@@ -7,6 +7,7 @@ from dazpy import NodeInfo
 from dazpy.exceptions import NodeNotFoundError, PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool as _run_tool
@@ -18,7 +19,7 @@ def _node_info(info: NodeInfo) -> dict[str, Any]:
 
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_get_node(node_label: str) -> dict[str, Any]:
     """Return all numeric properties of a scene node.
 
@@ -54,7 +55,7 @@ async def daz_get_node(node_label: str) -> dict[str, Any]:
     return await _run_tool(_run)
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_find_nodes(query: str) -> dict[str, Any]:
     """List every scene node whose label or internal name equals ``query``.
 
@@ -78,7 +79,7 @@ async def daz_find_nodes(query: str) -> dict[str, Any]:
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_property(
     node_label: str,
     property_name: str,
@@ -118,7 +119,7 @@ async def daz_set_property(
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_delete_node(node_label: str) -> dict[str, Any]:
     """Remove a node and its children from the scene.
 
@@ -152,7 +153,7 @@ async def daz_delete_node(node_label: str) -> dict[str, Any]:
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_parent(
     node_label: str,
     parent_label: str,
@@ -266,7 +267,7 @@ def _apply_transforms_to_node(node: Any, transforms: dict[str, float]) -> list[s
     return applied
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_transform(
     node_labels: list[str],
     transforms: dict[str, float],
@@ -340,7 +341,7 @@ async def daz_batch_transform(
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_visibility(
     node_labels: list[str],
     visible: bool = True,
@@ -401,7 +402,7 @@ async def daz_batch_visibility(
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_select(
     node_labels: list[str],
     add_to_selection: bool = False,

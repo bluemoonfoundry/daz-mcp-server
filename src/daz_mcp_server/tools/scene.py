@@ -11,6 +11,7 @@ from typing import Any
 from dazpy import DazSceneState
 from fastmcp.exceptions import ToolError
 
+from .._annotations import CREATE, DESTRUCTIVE, READ_ONLY
 from .._mcp import mcp, _execute_by_id
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error, run_tool
@@ -26,7 +27,7 @@ _CHECKPOINTS: dict[str, dict[str, Any]] = {}
 # Scene info / load / save
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_scene_info() -> dict[str, Any]:
     """Return a snapshot of the current DAZ Studio scene.
 
@@ -56,7 +57,7 @@ async def daz_scene_info() -> dict[str, Any]:
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_load_file(
     file_path: str,
     merge: bool = True,
@@ -104,7 +105,7 @@ async def daz_load_file(
     return {"success": True, "file": file_path}
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_scene(file_path: str | None = None) -> dict[str, Any]:
     """Save the current DAZ Studio scene to disk.
 
@@ -148,7 +149,7 @@ async def daz_save_scene(file_path: str | None = None) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_scene_copy(path: str) -> dict[str, Any]:
     """Save a copy of the current scene to a new path without changing the scene's filename.
 
@@ -189,7 +190,7 @@ async def daz_save_scene_copy(path: str) -> dict[str, Any]:
 # Node hierarchy
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_node_hierarchy(
     node_label: str | None = None,
     max_depth: int | None = None,
@@ -245,7 +246,7 @@ async def daz_get_node_hierarchy(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_children(node_label: str) -> dict[str, Any]:
     """List direct children of a node.
 
@@ -293,7 +294,7 @@ async def daz_list_children(node_label: str) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_parent(node_label: str) -> dict[str, Any]:
     """Get parent node of a node.
 
@@ -355,7 +356,7 @@ async def daz_get_parent(node_label: str) -> dict[str, Any]:
 # Viewport selection
 # ---------------------------------------------------------------------------
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_get_selected_nodes() -> dict[str, Any]:
     """Return the nodes currently selected in the DAZ Studio viewport.
 
@@ -393,7 +394,7 @@ async def daz_get_selected_nodes() -> dict[str, Any]:
 # In-memory scene state checkpoints
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_save_scene_state(checkpoint_name: str) -> dict[str, Any]:
     """Save current scene state as a named in-memory checkpoint.
 
@@ -422,7 +423,7 @@ async def daz_save_scene_state(checkpoint_name: str) -> dict[str, Any]:
     return {"checkpoint_name": checkpoint_name, "node_count": node_count, "saved_at": now}
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_restore_scene_state(checkpoint_name: str) -> dict[str, Any]:
     """Restore scene state from a previously saved checkpoint.
 
@@ -461,7 +462,7 @@ async def daz_restore_scene_state(checkpoint_name: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_checkpoints() -> dict[str, Any]:
     """List all saved scene state checkpoints in the current session.
 

@@ -6,6 +6,7 @@ from typing import Any
 from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
+from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool
@@ -98,7 +99,7 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_fitted_items(figure_label: str) -> dict[str, Any]:
     """List all clothing, hair, and prop nodes currently fitted to a figure.
 
@@ -131,7 +132,7 @@ async def daz_list_fitted_items(figure_label: str) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, Any]:
     """Fit a clothing or prop item to a base figure.
 
@@ -170,7 +171,7 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_unfit_item(item_label: str) -> dict[str, Any]:
     """Remove the fitting relationship between a clothing/prop item and its figure.
 
@@ -203,7 +204,7 @@ async def daz_unfit_item(item_label: str) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_run_transfer_utility(
     source_label: str,
     target_label: str,
@@ -276,7 +277,7 @@ async def daz_run_transfer_utility(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_add_dforce_dynamic_surface(node_label: str) -> dict[str, Any]:
     """Add a dForce Dynamic Surface modifier to a scene node.
 
@@ -322,7 +323,7 @@ async def daz_add_dforce_dynamic_surface(node_label: str) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_dforce_influence_weights(
     node_label: str,
     vertex_weights: dict[int, float] | None = None,
@@ -376,7 +377,7 @@ async def daz_set_dforce_influence_weights(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_dforce_influence_weights(node_label: str) -> dict[str, Any]:
     """Read the per-vertex dForce influence (pinning) weights on a node.
 
@@ -415,7 +416,7 @@ async def daz_get_dforce_influence_weights(node_label: str) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, Any]:
     """Run dForce cloth or hair simulation.
 
@@ -458,7 +459,7 @@ async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, 
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_bake_simulation(node_label: str | None = None) -> dict[str, Any]:
     """Bake dForce simulation results to keyframes.
 
@@ -501,7 +502,7 @@ async def daz_bake_simulation(node_label: str | None = None) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_dforce_property(
     node_label: str,
     property_name: str,
@@ -551,7 +552,7 @@ async def daz_set_dforce_property(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_dforce_surface_properties(
     node_label: str, material_name: str | None = None
 ) -> dict[str, Any]:
@@ -593,7 +594,7 @@ async def daz_get_dforce_surface_properties(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_dforce_surface_property(
     node_label: str,
     property_name: str,
@@ -640,7 +641,7 @@ async def daz_set_dforce_surface_property(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_figure_info(figure_label: str) -> dict[str, Any]:
     """Return diagnostic information about a loaded figure.
 
@@ -692,7 +693,7 @@ async def daz_get_figure_info(figure_label: str) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_subdivision(node_label: str, level: int) -> dict[str, Any]:
     """Set the SubDivision Level property on a figure or prop.
 
@@ -741,7 +742,7 @@ async def daz_set_subdivision(node_label: str, level: int) -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_export_fbx(
     output_path: str,
     node_labels: list[str] | None = None,
@@ -791,7 +792,7 @@ async def daz_export_fbx(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_export_obj(
     output_path: str,
     node_labels: list[str] | None = None,

@@ -6,6 +6,7 @@ from typing import Any
 from dazpy.exceptions import PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error, run_tool
@@ -31,7 +32,7 @@ def _frame_out(frame: float) -> float | int:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_keyframe(
     node_label: str,
     property_name: str,
@@ -84,7 +85,7 @@ async def daz_set_keyframe(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_keyframes(
     node_label: str,
     property_name: str,
@@ -133,7 +134,7 @@ async def daz_get_keyframes(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_remove_keyframe(
     node_label: str,
     property_name: str,
@@ -179,7 +180,7 @@ async def daz_remove_keyframe(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_clear_animation(
     node_label: str,
     property_name: str,
@@ -229,7 +230,7 @@ async def daz_clear_animation(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_frame(frame: int) -> dict[str, Any]:
     """Set current animation frame.
 
@@ -278,7 +279,7 @@ async def daz_set_frame(frame: int) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any]:
     """Set animation frame range (start and end).
 
@@ -336,7 +337,7 @@ async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_animation_info() -> dict[str, Any]:
     """Get animation timeline info (current frame, range, fps).
 

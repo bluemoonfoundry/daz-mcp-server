@@ -6,6 +6,7 @@ from typing import Any
 
 from fastmcp.exceptions import ToolError
 
+from .._annotations import READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error
@@ -35,7 +36,7 @@ def _typed_transforms() -> list[dict[str, Any]]:
     return get_scene().all_node_transforms()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_world_position(node_label: str) -> dict[str, Any]:
     """Get world-space position, local position, rotation, and scale of a node.
 
@@ -78,7 +79,7 @@ async def daz_get_world_position(node_label: str) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_bounding_box(node_label: str) -> dict[str, Any]:
     """Get the axis-aligned bounding box of a node.
 
@@ -129,7 +130,7 @@ async def daz_get_bounding_box(node_label: str) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_calculate_distance(
     node1_label: str,
     node2_label: str,
@@ -179,7 +180,7 @@ async def daz_calculate_distance(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_spatial_relationship(
     node1_label: str,
     node2_label: str,
@@ -271,7 +272,7 @@ async def daz_get_spatial_relationship(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_check_overlap(
     node1_label: str,
     node2_label: str,
@@ -355,7 +356,7 @@ async def daz_check_overlap(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_scene_layout(
     include_types: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -402,7 +403,7 @@ async def daz_get_scene_layout(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_find_nearby_nodes(
     node_label: str,
     radius: float = 100.0,

@@ -11,6 +11,7 @@ from fastmcp.exceptions import ToolError
 
 from dazpy import DazPose
 
+from .._annotations import DESTRUCTIVE, EDIT
 from .._mcp import mcp, _execute_by_id
 from .._client import get_scene, run_dazpy
 from .._emotions import resolve_bone
@@ -79,7 +80,7 @@ _POSE_BONE_GROUPS: dict[str, set[str]] = {
 # Look-at / reach helpers
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_look_at_point(
     character_label: str,
     target_x: float,
@@ -131,7 +132,7 @@ async def daz_look_at_point(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_look_at_character(
     source_label: str,
     target_label: str,
@@ -182,7 +183,7 @@ async def daz_look_at_character(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_reach_toward(
     character_label: str,
     side: str,
@@ -239,7 +240,7 @@ async def daz_reach_toward(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_interactive_pose(
     char1_label: str,
     char2_label: str,
@@ -298,7 +299,7 @@ async def daz_interactive_pose(
 # Pose reset / save / load
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_reset_pose(
     node_label: str,
     zero_transforms: bool = False,
@@ -344,7 +345,7 @@ async def daz_reset_pose(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_pose(
     figure_label: str,
     pose_name: str,
@@ -395,7 +396,7 @@ async def daz_save_pose(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_load_pose(
     figure_label: str,
     pose_path: str,
@@ -477,7 +478,7 @@ async def daz_load_pose(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_erc_freeze(
     controller_node: str,
     controller_property: str,

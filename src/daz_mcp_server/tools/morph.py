@@ -7,6 +7,7 @@ from typing import Any
 from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._emotions import (
@@ -23,7 +24,7 @@ from .._errors import run_tool as _run_tool
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_morphs(
     node_label: str,
     include_zero: bool = False,
@@ -69,7 +70,7 @@ async def daz_list_morphs(
     return {"morphs": morphs, "count": len(morphs), "nodeLabel": node_label}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_search_morphs(
     node_label: str,
     pattern: str,
@@ -124,7 +125,7 @@ async def daz_search_morphs(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_morph(
     node_label: str,
     morph_name: str,
@@ -201,7 +202,7 @@ def _resolve_body(skel: Any, adjustments: list[dict], intensity: float) -> tuple
     return applied, not_found
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_emotion(
     character_label: str,
     emotion: str,
@@ -280,7 +281,7 @@ async def daz_set_emotion(
     return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_body_language(
     figure_label: str,
     posture: str,
@@ -366,7 +367,7 @@ def _gaze_target(scene: Any, label: str) -> tuple[float, float, float]:
     return (pos["x"], pos["y"], pos["z"])
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_direct_gaze(
     figure_label: str,
     direction: str,
@@ -452,7 +453,7 @@ async def daz_direct_gaze(
 # Phase 6.12: Morph Loader Pro
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_load_morph_pro(
     node_label: str,
     obj_path: str,

@@ -22,6 +22,7 @@ from mcp.types import (
 )
 from pydantic import AnyUrl
 
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .. import _compat
 from .._client import get_async_daz_client
 from .._errors import handle_dazpy_error
@@ -65,7 +66,7 @@ _WRITE_SCRIPT_JS = """(function () {
 })()"""
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 async def daz_inspect_scene() -> dict[str, Any]:
     """Inspect the open scene before choosing or running a script job.
 
@@ -80,7 +81,7 @@ async def daz_inspect_scene() -> dict[str, Any]:
     return info
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=EDIT)
 async def daz_observe_job(
     request_id: str,
     action: Literal["status", "result", "cancel"] = "status",
@@ -102,7 +103,7 @@ async def daz_observe_job(
     return await daz_cancel_request(request_id)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=DESTRUCTIVE)
 async def daz_run_script_job(
     script_file: str,
     parameters: dict[str, Any] | None = None,
@@ -187,7 +188,7 @@ async def _fetch_local(request_id: str, artifact: int | str) -> Any:
     return File(path=path)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 async def daz_fetch_artifact(
     request_id: str,
     artifact: int | str = 0,
@@ -247,7 +248,7 @@ async def daz_fetch_artifact(
     return _content(data, mime, name)
 
 
-@mcp.tool(tags=_DESKTOP_TAG)
+@mcp.tool(tags=_DESKTOP_TAG, annotations=DESTRUCTIVE)
 async def daz_submit_script(
     script: str,
     parameters: dict[str, Any] | None = None,
@@ -280,7 +281,7 @@ async def daz_submit_script(
     return {"request_id": request_id, "status": "queued"}
 
 
-@mcp.tool(tags=_DESKTOP_TAG)
+@mcp.tool(tags=_DESKTOP_TAG, annotations=DESTRUCTIVE)
 async def daz_write_script(name: str, script: str) -> dict[str, Any]:
     """Save DazScript as a file on the DAZ Studio machine and return its path.
 

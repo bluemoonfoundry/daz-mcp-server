@@ -16,6 +16,7 @@ from fastmcp.server.dependencies import get_context
 from dazpy import DazRenderSettings
 from mcp.types import ImageContent, TextContent
 
+from .._annotations import CREATE, EDIT, READ_ONLY
 from .._mcp import mcp, _execute, _execute_render, _execute_render_batch, check_idempotency_key
 from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
@@ -198,7 +199,7 @@ async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
 # Synchronous render tools
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render(
     output_path: str | None = None,
 ) -> dict[str, Any]:
@@ -222,7 +223,7 @@ async def daz_render(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_with_camera(
     camera_label: str,
     output_path: str | None = None,
@@ -267,7 +268,7 @@ async def daz_render_with_camera(
 
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_get_render_settings() -> dict[str, Any]:
     """Get current render settings and configuration.
 
@@ -336,7 +337,7 @@ async def daz_get_render_settings() -> dict[str, Any]:
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_batch_render_cameras(
     cameras: list[str],
     output_dir: str,
@@ -396,7 +397,7 @@ async def daz_batch_render_cameras(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_animation(
     output_dir: str,
     start_frame: int | None = None,
@@ -494,7 +495,7 @@ async def _preview_folder() -> str:
     return _preview_folder_cache["folder"]
 
 
-@mcp.tool(tags={"default"})
+@mcp.tool(tags={"default"}, annotations=READ_ONLY)
 async def daz_preview(
     camera: str | None = None,
     width: int = 640,
@@ -540,7 +541,7 @@ async def daz_preview(
 # Async render tools
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_async(
     output_path: str,
     width: int | None = None,
@@ -590,7 +591,7 @@ async def daz_render_async(
     return await _execute_render(params, idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_with_camera_async(
     camera_label: str,
     output_path: str,
@@ -632,7 +633,7 @@ async def daz_render_with_camera_async(
     return await _execute_render(params, idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_batch_render_cameras_async(
     cameras: list[str],
     output_dir: str,
@@ -694,7 +695,7 @@ async def daz_batch_render_cameras_async(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_batch(
     variants: list[dict[str, Any]],
     base: dict[str, Any] | None = None,
@@ -739,7 +740,7 @@ async def daz_render_batch(
     return await _execute_render_batch(body, idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_render_animation_async(
     output_dir: str,
     start_frame: int | None = None,
@@ -776,7 +777,7 @@ async def daz_render_animation_async(
 # Request management tools
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_request_status(request_id: str) -> dict[str, Any]:
     """Get the current status of an async request (non-blocking, always fast).
 
@@ -813,7 +814,7 @@ async def daz_get_request_status(request_id: str) -> dict[str, Any]:
     return data
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_request_result(
     request_id: str,
     wait: bool = True,
@@ -870,7 +871,7 @@ async def daz_get_request_result(
                             "Studio. Call again to keep waiting, or cancel it."}
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_cancel_request(request_id: str) -> dict[str, Any]:
     """Cancel a queued or running async request.
 
@@ -903,7 +904,7 @@ async def daz_cancel_request(request_id: str) -> dict[str, Any]:
         handle_dazpy_error(exc)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_list_requests(
     status_filter: str | None = None,
 ) -> dict[str, Any]:
@@ -938,7 +939,7 @@ async def daz_list_requests(
 # Render quality preset
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_render_quality(preset: str) -> dict[str, Any]:
     """Set the Iray render quality preset.
 
@@ -1046,7 +1047,7 @@ async def daz_wait_for_request(
 # Render output configuration
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_render_output(
     output_path: str | None = None,
     width: int | None = None,
@@ -1103,7 +1104,7 @@ async def daz_set_render_output(
 
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_render_engine(engine: str) -> dict[str, Any]:
     """Set the DS6 Render Settings engine (Viewport / OpenGL / Iray).
 

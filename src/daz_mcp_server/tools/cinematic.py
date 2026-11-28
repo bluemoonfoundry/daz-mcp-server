@@ -15,6 +15,7 @@ from dazpy.math3 import Vec3
 from dazpy.shots import (CameraKeyframe, Keyframed, Lens, Placement, Sequence, Shot, Storyboard,
                          apply_shot)
 
+from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool
@@ -95,7 +96,7 @@ _VALID_VISUAL_STYLES = frozenset({
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_shot_sequence(
     sequence_type: str,
     characters: list[str],
@@ -186,7 +187,7 @@ async def daz_create_shot_sequence(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_animate_conversation(
     char1_label: str,
     char2_label: str,
@@ -301,7 +302,7 @@ async def daz_animate_conversation(
     return await run_tool(lambda: _staging.conversation(char1_label, char2_label, beats))
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_scene(
     description: str,
     characters: list[str] | None = None,
@@ -520,7 +521,7 @@ _CAMERA_MOVES: dict[str, tuple[str, float]] = {
 }
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_animate_camera_movement(
     camera_label: str,
     movement_type: str,
@@ -607,7 +608,7 @@ async def daz_animate_camera_movement(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_camera_path(
     camera_label: str,
     waypoints: list[dict[str, Any]],
@@ -764,7 +765,7 @@ async def daz_create_camera_path(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_character_path(
     character_label: str,
     waypoints: list[dict[str, Any]],
@@ -885,7 +886,7 @@ async def daz_create_character_path(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_arrange_characters(
     characters: list[str],
     arrangement: str,
@@ -1006,7 +1007,7 @@ async def daz_arrange_characters(
                                                    center_pos))
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_choreograph_action(
     action_type: str,
     characters: list[str],
@@ -1130,7 +1131,7 @@ async def daz_choreograph_action(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_setup_shot_coverage(
     subject_label: str,
     coverage_type: str = "standard",
@@ -1224,7 +1225,7 @@ def _conversation_beats(beats: list[dict[str, Any]],
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_cover_conversation(
     char_a: str,
     char_b: str,
@@ -1346,7 +1347,7 @@ async def daz_cover_conversation(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_camera_rig(
     rig_name: str = "CameraRig",
     center_position: dict[str, float] | None = None,
@@ -1507,7 +1508,7 @@ async def daz_create_camera_rig(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_animate_light(
     light_label: str,
     movement_type: str = "flicker",
@@ -1605,7 +1606,7 @@ async def daz_animate_light(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_light_sequence(
     sequence_type: str = "day-to-night",
     subject_label: str | None = None,
@@ -1703,7 +1704,7 @@ async def daz_create_light_sequence(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_plan_shot(
     shot_type: str = "medium-shot",
     subject_label: str | None = None,
@@ -1912,7 +1913,7 @@ async def daz_plan_shot(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_create_storyboard(
     title: str,
     shots: list[dict],
@@ -2146,7 +2147,7 @@ async def daz_create_storyboard(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_focus_point(
     camera_label: str,
     target_label: str | None = None,
@@ -2237,7 +2238,7 @@ async def daz_set_focus_point(
     return await _shots.run(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_animate_focus_pull(
     camera_label: str,
     from_target: str | None = None,
@@ -2351,7 +2352,7 @@ async def daz_animate_focus_pull(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_scene_atmosphere(
     environment_mode: int | None = None,
     environment_intensity: float | None = None,
@@ -2445,7 +2446,7 @@ async def daz_set_scene_atmosphere(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_apply_visual_style(
     style_name: str,
     subject_label: str | None = None,
@@ -2523,7 +2524,7 @@ async def daz_apply_visual_style(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_export_node_config(
     output_path: str,
     node_labels: list[str] | None = None,
@@ -2636,7 +2637,7 @@ async def daz_export_node_config(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_import_node_config(
     input_path: str,
     node_labels: list[str] | None = None,
@@ -2749,7 +2750,7 @@ async def daz_import_node_config(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_time_expression(
     character_label: str,
     emotion: str,
@@ -2854,7 +2855,7 @@ async def daz_time_expression(
         character_label, emotion, intensity, frames, baseline_frame))
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_sync_character_beats(
     beat_frame: int,
     characters: list[dict],

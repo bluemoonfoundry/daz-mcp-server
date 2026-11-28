@@ -42,6 +42,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   into the server's first allowed artifact folder and downloads through
   `/artifacts`, so it also works when the MCP server runs on another machine.
 
+- MCP tool annotations on every tool (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so clients can auto-approve reads and
+  warn before destructive calls. Four categories (`_annotations.py`): 55
+  read-only, 43 edit, 36 create and 28 destructive tools (deleting, replacing
+  the scene, overwriting files, irreversible conversions, arbitrary
+  DazScript).
+
 ### Changed
 
 - `daz_fetch_artifact` downloads through the server's `/artifacts` route

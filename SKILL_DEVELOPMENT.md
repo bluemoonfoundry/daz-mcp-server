@@ -32,6 +32,9 @@ The content browser (`DAZ_CONTENT_BROWSER_URL`) is a separate service, reached w
    for shot tools), or with a registered script via `_execute_by_id()`
 4. If using a registered script, add its payload to `_registry.py`
 5. The tool's docstring is its MCP description: list every argument and its valid values there
+6. Declare what it does with `annotations=` from `_annotations.py`: `READ_ONLY`, `EDIT`,
+   `CREATE` or `DESTRUCTIVE` (definitions in that module's docstring), for example
+   `@mcp.tool(annotations=EDIT)`. `tests/test_tool_annotations.py` fails on a tool without one.
 6. Update the tool counts (README, CLAUDE.md, this file) and the guide that covers the area;
    `tests/test_version_consistency.py` and `tests/test_guides.py` check them
 

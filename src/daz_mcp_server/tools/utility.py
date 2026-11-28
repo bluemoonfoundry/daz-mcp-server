@@ -12,6 +12,7 @@ from typing import Any
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
 
+from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import (
     mcp,
     _execution_payload,
@@ -46,7 +47,7 @@ except (OSError, json.JSONDecodeError):
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_status() -> dict[str, Any]:
     """Check DAZ Studio connectivity. Returns server status and version, plus
     ``plugin_compatibility``: the target host:port, plugin and dazpy versions,
@@ -58,7 +59,7 @@ async def daz_status() -> dict[str, Any]:
     return {**status, "plugin_compatibility": _compat.summary()}
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=DESTRUCTIVE)
 async def daz_execute(
     script: str,
     args: dict[str, Any] | None = None,
@@ -101,7 +102,7 @@ async def daz_execute(
     return await _execute_raw(with_args_variable(script), args)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_execute_file(
     script_file: str,
     args: dict[str, Any] | None = None,
@@ -123,7 +124,7 @@ async def daz_execute_file(
     return _execution_payload(result)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_execute_file_async(
     script_file: str,
     args: dict[str, Any] | None = None,
@@ -164,7 +165,7 @@ async def daz_execute_file_async(
     return {"request_id": request_id, "status": "queued"}
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_script_help(topic: str = "overview") -> str:
     """Get DazScript documentation, examples, and best practices.
 
@@ -220,7 +221,7 @@ async def daz_script_help(topic: str = "overview") -> str:
     return f"# {title}\n\n{content}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_find_actions(
     query: str,
     max_results: int = 30,
@@ -260,7 +261,7 @@ async def daz_find_actions(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_set_properties(
     operations: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -324,7 +325,7 @@ async def daz_batch_set_properties(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_inspect_properties(
     node_label: str,
     property_type: str = "all",
@@ -376,7 +377,7 @@ async def daz_inspect_properties(
     return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_property_metadata(
     node_label: str,
     property_name: str,
@@ -423,7 +424,7 @@ async def daz_get_property_metadata(
 # Tools — script / scene validation
 # ---------------------------------------------------------------------------
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_validate_script(script: str) -> dict[str, Any]:
     """Check a DazScript string for known anti-patterns before execution.
 
@@ -543,7 +544,7 @@ async def daz_validate_script(script: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_validate_scene() -> dict[str, Any]:
     """Validate the current scene for common issues before rendering.
 
@@ -600,7 +601,7 @@ async def daz_validate_scene() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_wait_for_scene_event(
     event_types: list[str],
     timeout_seconds: int = 30,
@@ -673,7 +674,7 @@ async def daz_wait_for_scene_event(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_auto_improve_scene() -> dict[str, Any]:
     """Automatically validate the scene and attempt to fix common issues."""
     validation = await run_tool(lambda: validate_scene(get_scene()))
@@ -687,7 +688,7 @@ async def daz_auto_improve_scene() -> dict[str, Any]:
     return {"validation": validation, "fixed": fixed, "count": len(fixed)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_performance_stats() -> dict[str, Any]:
     """Tool call statistics for this MCP server session.
 
@@ -699,7 +700,7 @@ async def daz_get_performance_stats() -> dict[str, Any]:
     return _session_stats.performance_stats()
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_explain_last_error() -> dict[str, Any]:
     """Explain the most recent tool error in this session and how to fix it.
 
