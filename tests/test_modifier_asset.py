@@ -75,6 +75,14 @@ def job_done(monkeypatch):
 
 
 class TestSaveModifierAsset:
+    async def test_refuses_on_studio_4_before_opening_the_dialog(self, mock_daz, desktop_ok):
+        mock_daz.post(PREFLIGHT).mock(
+            return_value=_ok({**_preflight(), "studioVersion": "4.24.0.4"}))
+        trigger = mock_daz.post(TRIGGER).mock(return_value=_async_submitted("mod-0"))
+        with pytest.raises(ToolError, match="needs DAZ Studio 6"):
+            await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p")
+        assert not trigger.called
+
     async def test_success(self, mock_daz, desktop_ok, job_done):
         mock_daz.post(PREFLIGHT).mock(return_value=_ok(_preflight()))
         trigger = mock_daz.post(TRIGGER).mock(return_value=_async_submitted("mod-1"))

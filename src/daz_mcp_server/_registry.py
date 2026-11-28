@@ -369,7 +369,8 @@ _MODIFIER_ASSET_PREFLIGHT_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     var dirs = [];
     for (var k = 0; k < cm.getNumContentDirectories(); k++) dirs.push(cm.getContentDirectoryPath(k));
     return { node: node.getLabel(), nodeName: node.getName(), morphs: morphs,
-             missing: missing, available: available, contentDirectories: dirs };
+             missing: missing, available: available, contentDirectories: dirs,
+             studioVersion: String(App.longVersionString) };
 })()
 """
 

@@ -469,6 +469,14 @@ async def daz_save_modifier_asset(
         "vangard-modifier-asset-preflight",
         {"nodeLabel": node_label, "morphNames": morph_names},
     )
+    if str(pre.get("studioVersion", "")).startswith("4."):
+        # DS4's Qt 4 exposes none of the dialog's widgets (tree, fields,
+        # buttons) to UI Automation (verified live on 4.24), so the dialog
+        # cannot be driven there; refuse before it is opened.
+        raise ToolError(
+            f"daz_save_modifier_asset needs DAZ Studio 6; this is {pre['studioVersion']}, "
+            "whose dialogs UI Automation cannot drive."
+        )
     if pre["missing"]:
         available = [a["name"] for a in pre["available"]]
         raise ToolError(

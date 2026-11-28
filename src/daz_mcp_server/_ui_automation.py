@@ -505,7 +505,10 @@ def drive_modifier_asset_save(
         if not accept.is_enabled():
             raise ToolError("Accept stayed disabled in the Modifier Asset(s) dialog after ticking the morphs.")
     except Exception:
-        _invoke_qt_button(hwnd, _MODIFIER_CANCEL_BTN)
+        try:
+            _invoke_qt_button(hwnd, _MODIFIER_CANCEL_BTN)
+        except Exception:  # noqa: BLE001 - Cancel not exposed: close the dialog anyway
+            _close_dialog(hwnd)
         raise
     _invoke_qt_button(hwnd, _MODIFIER_ACCEPT_BTN)
     _wait_until_closed(hwnd, dialog_timeout)
