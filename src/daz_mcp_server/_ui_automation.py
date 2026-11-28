@@ -116,10 +116,15 @@ def _find_window(
     )
 
 
+def _is_open(hwnd: int) -> bool:
+    """A dialog counts as closed once destroyed or hidden (Qt may keep the hwnd)."""
+    return bool(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd))
+
+
 def _wait_until_closed(hwnd: int, timeout: float, poll_interval: float = 0.3) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not win32gui.IsWindow(hwnd):
+        if not _is_open(hwnd):
             return
         time.sleep(poll_interval)
     raise ToolError(
@@ -245,13 +250,55 @@ _STRAND_HAIR_DLG_TITLE = "Create New Strand-Based Hair"
 _GEOMETRY_SHELL_DLG_TITLE = "Create New Geometry Shell"
 
 
+def _close_dialog(hwnd: int) -> None:
+    """Close a Qt dialog as Cancel would: WM_CLOSE makes QDialog reject().
+
+    Needs no exposed widgets and no keyboard focus, so it works on DS4's Qt 4
+    too, where UI Automation sees only the title bar.
+    """
+    win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+
+
+def _post_enter(hwnd: int) -> None:
+    """Press Enter in a Qt dialog without focusing it: Qt routes the posted key
+    to the dialog's focus widget, and QDialog turns Enter into its default
+    button (verified live on DS 4.24: the shell dialog accepts in 0.2 s)."""
+    win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)
+    win32gui.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0xC01C0001)
+
+
 def _drive_create_new_item_dialog(dialog_title: str, dialog_timeout: float) -> None:
-    """Wait for a "Create New <Thing>" dialog and click Accept (worker thread only)."""
+    """Wait for a "Create New <Thing>" dialog and accept it (worker thread only).
+
+    Qt 6 (DS6) exposes the Accept button to UI Automation, so it is invoked by
+    its automation id. Qt 4 (DS4) exposes only the title bar (verified live on
+    DS 4.24), so Enter is posted to the dialog window (no focus needed), again
+    if a press arrives before the dialog is ready. Studio can keep the dialog
+    up while it builds the node, so the wait is the full ``dialog_timeout``.
+    On any failure the dialog is closed (Cancel) rather than left open: a
+    modal left up blocks Studio's main thread (Bug-Katalog #6).
+    """
     _require_pywinauto()
     pid = find_daz_studio_pid()
     hwnd = _find_window(pid, lambda title, _cls: title == dialog_title, dialog_timeout)
-    _invoke_qt_button(hwnd, _CREATE_NEW_ITEM_ACCEPT_BTN)
-    _wait_until_closed(hwnd, dialog_timeout)
+    try:
+        win = Application(backend="uia").connect(handle=hwnd).window(handle=hwnd)
+        accept = win.child_window(auto_id=_CREATE_NEW_ITEM_ACCEPT_BTN, control_type="Button")
+        if accept.exists(timeout=2):
+            accept.invoke()
+        else:
+            for _ in range(3):
+                _post_enter(hwnd)
+                try:
+                    _wait_until_closed(hwnd, 3.0)
+                    break
+                except ToolError:
+                    continue
+        _wait_until_closed(hwnd, dialog_timeout)
+    except Exception:
+        if _is_open(hwnd):
+            _close_dialog(hwnd)
+        raise
 
 
 def drive_strand_hair_create(dialog_timeout: float = 30.0) -> None:

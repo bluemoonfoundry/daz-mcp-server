@@ -349,6 +349,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_create_geometry_shell` and `daz_create_strand_hair` (with
+  `auto_confirm`) failed on DAZ Studio 4 and left Studio's modal "Create
+  New ..." dialog open, blocking Studio until someone cancelled it: DS4's
+  Qt 4 exposes no buttons to UI Automation. They now post Enter to the
+  dialog on DS4 (the Accept button is still invoked directly on DS6), wait
+  for Studio to finish building the node, and close the dialog (Cancel) on
+  any failure instead of leaving it open. Verified live on DS4 4.24.
 - `daz_set_skin_weights` wrote weights that did not stick: Studio's
   `checkAndNormalize()` diluted them (a weight of 1.0 read back as 0.03-0.29
   on DS4 4.24, so the mesh barely followed the bone). The script now keeps
