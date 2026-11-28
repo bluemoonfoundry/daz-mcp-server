@@ -44,8 +44,10 @@ recipe names an asset, give a path string or an asset reference object:
 ``type`` (expected content type) and ``resolved`` (a pin written by tools).
 Precedence: ``path`` > ``sku`` > ``product`` > ``find``.  ``find`` searches the
 content browser when ``DAZ_BROWSER_URL`` is set and reachable, otherwise
-Studio's own search.  An ``asset_ref`` object from a content-browser tool can be
-pasted in as is.  Actors also accept:
+Studio's own search; several matches return an ``ambiguous_asset`` error whose
+``allowed`` lists candidates (``product (sku): path``) to pin, so ``find`` plus
+validate is how to discover assets (daz://guide/recipe).  An ``asset_ref``
+object from a content-browser tool can be pasted in as is.  Actors also accept:
 - ``node``: take over the figure with that Scene-pane label if it exists,
   otherwise create the figure from ``asset`` and label it ``node``.
 - ``presets``: ordered asset references applied to the figure.

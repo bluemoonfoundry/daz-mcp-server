@@ -23,6 +23,34 @@ or shot id comes back as `{"ok": false, "error": "..."}`. Render refuses with
 `{"ok": false, "reason": ..., "observe": {...}}` when the scene does not match
 the recipe; apply first, or pass `force=true`.
 
+## Finding assets
+
+You don't need to know a file's path to use it. In a v2 recipe
+(`"recipe_version": 2`) give an asset reference with `find` (free text) and
+validate:
+
+```json
+"assets": { "hair": { "find": "Toulouse Hair", "type": "hair" } }
+```
+
+- One match (or one product whose name matches exactly): validate passes and
+  apply uses that file.
+- Several matches: an `ambiguous_asset` error whose `allowed` lists up to 10
+  candidates as `product (sku): path`. Pick one and put its `path` (or `sku`)
+  in the reference, or make `find` more specific.
+- No match: `asset_not_found`. Try other words: product names work better than
+  descriptions.
+- Matches made for another figure are dropped; if nothing else is left the
+  error is `incompatible_asset`, listing what was found and which figure it
+  fits.
+
+So the compact profile discovers assets through validate: write the
+reference, read the candidates, pin the one you want. `find` searches the
+content browser when `DAZ_BROWSER_URL` is set and reachable, otherwise DAZ
+Studio's own content search. To browse the library without a query (list
+categories, search by figure or type), add the content tools:
+`DAZ_MCP_PROFILE=compact,content`.
+
 ## Conflicts (hand edits)
 
 The user may move things in Studio between applies. For each channel the tool

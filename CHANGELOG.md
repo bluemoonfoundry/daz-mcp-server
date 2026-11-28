@@ -77,6 +77,9 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   code importing `daz_mcp_server.tools.cinematic` should import from the new
   modules or from `daz_mcp_server.server`, which re-exports every tool
   (it now includes the workflow and recipe tools too).
+- The recipe guide and the recipe tools' v2 help explain how the compact
+  profile finds assets: a `find` reference plus `daz_recipe_validate`, whose
+  `ambiguous_asset` error lists the candidates to pin.
 - `daz://profiles` lists the compact and desktop tools from their registered
   tags instead of a hand-kept count.
 - The original implementation plan and async design doc moved to
