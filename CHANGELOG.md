@@ -90,6 +90,11 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- The per-tool reference moved out of the README (which drops from about
+  3,750 to 715 lines) into `docs/tools.md`, generated from the registered
+  tools by `scripts/gen_tool_docs.py`: parameters with types and defaults,
+  annotations, profiles and the full description. `tests/test_tool_docs.py`
+  fails when it is stale.
 - The sync and async render tools are merged: `daz_render`,
   `daz_render_with_camera`, `daz_batch_render_cameras` and
   `daz_render_animation` take `wait` (default `true`, the old behavior;

@@ -35,8 +35,10 @@ The content browser (`DAZ_CONTENT_BROWSER_URL`) is a separate service, reached w
 6. Declare what it does with `annotations=` from `_annotations.py`: `READ_ONLY`, `EDIT`,
    `CREATE` or `DESTRUCTIVE` (definitions in that module's docstring), for example
    `@mcp.tool(annotations=EDIT)`. `tests/test_tool_annotations.py` fails on a tool without one.
-6. Update the tool counts (README, CLAUDE.md, this file) and the guide that covers the area;
+7. Update the tool counts (README, CLAUDE.md, this file) and the guide that covers the area;
    `tests/test_version_consistency.py` and `tests/test_guides.py` check them
+8. Regenerate the tool reference: `uv run python scripts/gen_tool_docs.py` rewrites
+   `docs/tools.md`; `tests/test_tool_docs.py` fails while it is stale
 
 ## Script Registry System
 - **Registration:** `_register_scripts()` runs at startup via lifespan.
