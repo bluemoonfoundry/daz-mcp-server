@@ -175,6 +175,13 @@ the render and camera/light tools (domains alone, e.g. `render`, start from
 `wardrobe` (fitting, dForce, hair, geometry shells, exports), `content` (library, assets) and
 `scripting` (script execution and inspection utilities).
 
+Every profile also offers four MCP prompts, starting points that walk the
+model through a common job with a ready-to-validate scene recipe:
+`daz_portrait` (figure, output_dir, engine), `daz_conversation_coverage`
+(character_a, character_b, output_dir), `daz_product_turnaround` (product,
+views, output_dir) and `daz_author_recipe` (description). Clients show them
+as slash commands or prompt pickers.
+
 All low-level primitives are available for development and unusual scene
 surgery by setting `DAZ_MCP_PROFILE=expert` in the MCP server's `env`
 configuration and restarting the MCP client. That lists every tool, about 65k

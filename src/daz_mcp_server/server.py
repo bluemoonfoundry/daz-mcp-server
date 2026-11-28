@@ -18,6 +18,7 @@ the repo's development guide), not from here.
 
 from ._mcp import mcp  # noqa: F401 — creates the FastMCP instance + lifespan
 from . import tools  # noqa: F401 — registers all @mcp.tool() functions  # pylint: disable=unused-import
+from . import _prompts  # noqa: F401 — registers the workflow prompts  # pylint: disable=unused-import
 from ._profile import configure_profile
 
 

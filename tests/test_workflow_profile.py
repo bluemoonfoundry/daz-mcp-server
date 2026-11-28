@@ -36,11 +36,13 @@ async def main():
     tools = await mcp.list_tools(run_middleware=False)
     resources = await mcp.list_resources(run_middleware=False)
     templates = await mcp.list_resource_templates(run_middleware=False)
+    prompts = await mcp.list_prompts(run_middleware=False)
     print(json.dumps({
         "profile": ACTIVE_PROFILE,
         "tools": [tool.name for tool in tools],
         "resources": [str(resource.uri) for resource in resources],
         "templates": [str(template.uri_template) for template in templates],
+        "prompts": sorted(prompt.name for prompt in prompts),
     }))
 asyncio.run(main())
 """

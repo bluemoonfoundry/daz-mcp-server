@@ -10,6 +10,11 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Added
 
+- MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
+  `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
+  the tools to use and a scene recipe skeleton built from its arguments
+  (validated against the recipe schema in the tests). Restricted profiles now
+  re-enable prompts along with resources.
 - `daz_sample_figure_frames(frames, figure, bones, surfaces)` (`animation`
   domain): evaluates a figure at up to 200 frames in one native call
   (`/geometry/frames`) and returns per frame the world bounding box, the

@@ -101,8 +101,9 @@ def configure_profile(server: FastMCP) -> str:
         if domains:
             names = set().union(*(domain_tool_names(d) for d in domains))
             server.enable(names=names, components={"tool"})
-        # ``only=True`` begins with a global deny transform. Static guidance is
-        # intentionally available in every profile and does not consume tool
-        # selection context, so re-enable resources after the tool allowlist.
-        server.enable(components={"resource", "template"})
+        # ``only=True`` begins with a global deny transform. Static guidance
+        # (resources and workflow prompts) is intentionally available in every
+        # profile and does not consume tool selection context, so re-enable it
+        # after the tool allowlist.
+        server.enable(components={"resource", "template", "prompt"})
     return ",".join([base, *domains]) if base != "expert" else base
