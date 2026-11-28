@@ -393,7 +393,7 @@ class TestConvertToIrayUber:
         on the selected SURFACE(S), not just the selected node.
         App.getContentMgr().openFile() returned success with nothing actually
         converted until every DzMaterial on the shape was also explicitly
-        selected. Fixed in _CONVERT_TO_IRAY_UBER_SCRIPT (and the identical
+        selected. Fixed in daz_convert_to_iray_uber (and the identical
         latent bug in _APPLY_MATERIAL_PRESET_SCRIPT).
         """
         duf_path = tmp_path / "regression_quad.duf"
