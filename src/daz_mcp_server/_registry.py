@@ -485,6 +485,10 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     // in one call doesn't let each bone dilute the previous one.
     var wanted = {};
     var maps = {};
+    // DS6's script engine puts enumerable functions on Object.prototype, so
+    // every for..in below must skip inherited keys (verified live on 6.26:
+    // a bare loop reached a function and called setFloatWeight on it).
+    function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
 
     function want(boneName, idx, w) {
         if (!wanted[idx]) wanted[idx] = {};
@@ -492,6 +496,7 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     }
 
     for (var boneName in boneWeights) {
+        if (!own(boneWeights, boneName)) continue;
         var bone = figure.findBone(boneName);
         if (!bone) { errors.push(boneName + ": bone not found on figure"); continue; }
 
@@ -528,6 +533,7 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
         } else {
             // sparse: {"vertexIndex": weight, ...}
             for (var key in spec) {
+                if (!own(spec, key)) continue;
                 var idx = parseInt(key, 10);
                 if (isNaN(idx) || idx < 0 || idx >= numVerts) { errors.push(boneName + ": vertex index out of range: " + key); continue; }
                 want(boneName, idx, parseFloat(spec[key]));
@@ -546,13 +552,14 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     for (var k = 0; k < skin.getNumBoneBindings(); k++) {
         var bb = skin.getBoneBinding(k);
         var bn = bb.getBone() ? bb.getBone().getName() : null;
-        if (!(bn in maps) && bb.getWeights()) others.push(bb.getWeights());
+        if (!own(maps, bn) && bb.getWeights()) others.push(bb.getWeights());
     }
     for (var v in wanted) {
+        if (!own(wanted, v)) continue;
         var vi = parseInt(v, 10);
         var req = wanted[v];
         var total = 0;
-        for (var rb in req) total += req[rb];
+        for (var rb in req) { if (own(req, rb)) total += req[rb]; }
         var scaleReq = total > 1 ? 1 / total : 1;
         var remainder = Math.max(0, 1 - total * scaleReq);
         var otherSum = 0;
@@ -564,7 +571,7 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
                 if (x) others[o2].setFloatWeight(vi, x * s);
             }
         }
-        for (var rb2 in req) maps[rb2].setFloatWeight(vi, req[rb2] * scaleReq);
+        for (var rb2 in req) { if (own(req, rb2)) maps[rb2].setFloatWeight(vi, req[rb2] * scaleReq); }
     }
 
     // Bug-Katalog #30: without this call none of the weight writes above reach

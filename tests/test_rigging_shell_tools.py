@@ -184,3 +184,20 @@ def test_skin_weight_script_normalizes_other_bones_itself():
     assert "getNumBoneBindings" in script and "remainder" in script
     assert script.index("var wanted = {}") < script.index("for (var v in wanted)")
     assert script.index("for (var v in wanted)") < script.index("skin.checkAndNormalize()")
+
+
+def test_skin_weight_script_skips_inherited_keys():
+    """DS6's engine has enumerable functions on Object.prototype: every for..in
+    in the script must skip inherited keys (a bare loop crashed live on 6.26)."""
+    import re
+    from daz_mcp_server._registry import _REGISTRY
+    script = _REGISTRY["vangard-set-skin-weights"][1]
+    loops = re.findall(r"for \(var (\w+) in (\w+)\)[^
+]*
+?[^
+]*", script)
+    assert loops
+    for var, obj, in [(m[0], m[1]) for m in loops]:
+        assert f"own({obj}, {var})" in script, (var, obj)
+    assert " in maps)" not in script
+

@@ -361,8 +361,8 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   on DS4 4.24, so the mesh barely followed the bone). The script now keeps
   the requested weights at each touched vertex and scales the other bones'
   weights to fill the remainder, applying all bones of a call together.
-  Verified live: weights read back exactly, totals are 1 and the vertices
-  follow a rotated bone.
+  Verified live on DS4 4.24 and DS6 6.26: weights read back exactly, totals
+  are 1 and the vertices follow a rotated bone.
 - Server errors keep the server's `detail`: a bad request now reads
   "A field in the request has an invalid value: bone not found: rHand"
   instead of only the generic first half.
