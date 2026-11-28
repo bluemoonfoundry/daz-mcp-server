@@ -17,7 +17,8 @@ For anything a recipe cannot express, the four job tools form one workflow:
 1. `daz_inspect_scene` before choosing a script.
 2. `daz_run_script_job` to queue a `.dsa`/`.ds` file as a job.
 3. `daz_observe_job` for live progress and the terminal result.
-4. `daz_fetch_artifact` for an image or file declared in the job manifest.
+4. `daz_fetch_artifact` for an image or file declared in the job manifest
+   (pass `thumbnail=256` to preview a large render cheaply).
 
 Use a unique JSONL report file for each submission. Keep long work file-backed;
 inline scripts do not preserve the script filename or its relative includes.

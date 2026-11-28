@@ -157,29 +157,110 @@ async def test_observe_job_routes_each_action(monkeypatch):
     assert (await workflow.daz_observe_job("job-1", "cancel"))["route"] == "cancel"
 
 
-async def test_fetch_artifact_returns_only_manifest_files(monkeypatch, tmp_path: Path):
+class _ArtifactClient:
+    """Fake AsyncDazClient artifact surface (GET /artifacts/...)."""
+
+    def __init__(self, artifacts, listing_error=None):
+        self.artifacts = artifacts
+        self.listing_error = listing_error
+        self.calls = []
+
+    async def list_artifacts(self, request_id):
+        self.calls.append(("list", request_id))
+        if self.listing_error:
+            raise self.listing_error
+        return {"success": True, "request_id": request_id, "status": "completed",
+                "count": len(self.artifacts), "artifacts": self.artifacts}
+
+    async def download_artifact(self, request_id, artifact_id):
+        self.calls.append(("download", artifact_id))
+        return b"bytes-of-" + artifact_id.encode()
+
+    async def get_artifact_thumbnail(self, request_id, artifact_id, size=256):
+        self.calls.append(("thumbnail", artifact_id, size))
+        return b"png-thumb"
+
+
+def _entry(artifact_id, path, label, mime, size=100, available=True, thumb=True):
+    return {"artifact_id": artifact_id, "path": path, "label": label, "url": "",
+            "available": available, "size": size, "content_type": mime,
+            "filename": Path(path).name, "thumbnail_supported": thumb}
+
+
+_PLATE = _entry("0", "C:/out/plate.png", "plate", "image/png")
+_RUN = _entry("1", "C:/out/run.json", "run", "application/json", thumb=False)
+
+
+async def test_fetch_artifact_downloads_through_the_server(monkeypatch):
+    import base64
+    fake = _ArtifactClient([_PLATE, _RUN])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    image = await workflow.daz_fetch_artifact("job-1", "plate")
+    assert image.type == "image" and image.mimeType == "image/png"
+    assert base64.b64decode(image.data) == b"bytes-of-0"
+    doc = await workflow.daz_fetch_artifact("job-1", 1)
+    assert doc.type == "resource" and doc.resource.text == "bytes-of-1"
+    assert ("download", "0") in fake.calls and ("download", "1") in fake.calls
+
+
+async def test_fetch_artifact_rejects_undeclared_paths(monkeypatch):
+    fake = _ArtifactClient([_PLATE])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="not in job.*declared: plate"):
+        await workflow.daz_fetch_artifact("job-1", "C:/secret.txt")
+    assert not [c for c in fake.calls if c[0] == "download"]
+
+
+async def test_fetch_artifact_thumbnail(monkeypatch):
+    fake = _ArtifactClient([_PLATE, _RUN])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    thumb = await workflow.daz_fetch_artifact("job-1", 0, thumbnail=128)
+    assert thumb.type == "image" and ("thumbnail", "0", 128) in fake.calls
+    with pytest.raises(ToolError, match="cannot make a thumbnail"):
+        await workflow.daz_fetch_artifact("job-1", 1, thumbnail=128)
+    with pytest.raises(ToolError, match="16-1024"):
+        await workflow.daz_fetch_artifact("job-1", 0, thumbnail=4)
+
+
+async def test_fetch_artifact_respects_the_server_trust_boundary(monkeypatch, tmp_path):
+    outside = tmp_path / "plate.png"
+    outside.write_bytes(b"x")  # readable locally, but the server refuses it
+    fake = _ArtifactClient([_entry("0", str(outside), "plate", "image/png", available=False)])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="allowed artifact folders"):
+        await workflow.daz_fetch_artifact("job-1")
+
+
+async def test_fetch_artifact_refuses_huge_files_but_offers_a_thumbnail(monkeypatch):
+    fake = _ArtifactClient([_entry("0", "C:/out/big.png", "big", "image/png", size=50 << 20)])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="thumbnail=512"):
+        await workflow.daz_fetch_artifact("job-1")
+
+
+async def test_fetch_artifact_falls_back_to_local_files_on_old_plugins(monkeypatch, tmp_path):
+    import dazpy.exceptions as daz_exc
     image_path = tmp_path / "plate.png"
     image_path.write_bytes(b"not-a-real-png")
-    report_path = tmp_path / "manifest.json"
-    report_path.write_text("{}", encoding="utf-8")
+    fake = _ArtifactClient([], listing_error=daz_exc.ServerResponseError(
+        "no route", 404, error_code="ROUTE_NOT_FOUND"))
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
 
     async def status(_request_id):
-        return {
-            "observation": {
-                "output_manifest": {
-                    "outputs": [
-                        {"path": str(image_path), "kind": "image", "label": "plate"},
-                        {"path": str(report_path), "kind": "manifest", "label": "run"},
-                    ]
-                }
-            }
-        }
+        return {"observation": {"output_manifest": {"outputs": [
+            {"path": str(image_path), "kind": "image", "label": "plate"}]}}}
 
     monkeypatch.setattr(workflow, "daz_get_request_status", status)
     assert isinstance(await workflow.daz_fetch_artifact("job-1", "plate"), Image)
-    assert isinstance(await workflow.daz_fetch_artifact("job-1", 1), File)
-    with pytest.raises(ToolError, match="not in job"):
-        await workflow.daz_fetch_artifact("job-1", str(tmp_path / "secret.txt"))
+
+
+async def test_fetch_artifact_unknown_job(monkeypatch):
+    import dazpy.exceptions as daz_exc
+    fake = _ArtifactClient([], listing_error=daz_exc.ServerResponseError(
+        "nope", 404, error_code="REQUEST_NOT_FOUND"))
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="unknown to DAZ Studio"):
+        await workflow.daz_fetch_artifact("job-x")
 
 
 # --- desktop profile: compact plus direct script authoring and read-only scene tools ---

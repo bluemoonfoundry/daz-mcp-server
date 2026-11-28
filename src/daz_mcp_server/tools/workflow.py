@@ -5,13 +5,22 @@ provides the stable workflow boundary advertised by the default MCP profile.
 """
 from __future__ import annotations
 
+import base64
 import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
 from fastmcp.utilities.types import File, Image
+from mcp.types import (
+    BlobResourceContents,
+    EmbeddedResource,
+    ImageContent,
+    TextResourceContents,
+)
+from pydantic import AnyUrl
 
 from .. import _compat
 from .._client import get_async_daz_client
@@ -118,57 +127,124 @@ async def daz_run_script_job(
                                         idempotency_key=idempotency_key)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
-async def daz_fetch_artifact(
-    request_id: str,
-    artifact: int | str = 0,
-) -> Any:
-    """Fetch one file declared by a job's structured output manifest.
+# Largest file returned inline; a bigger one (a 4K EXR, a frame sequence's
+# video) would flood the model's context. Ask for a thumbnail instead.
+_MAX_INLINE_BYTES = 20 * 1024 * 1024
 
-    Select by zero-based manifest index, exact path, or output label. Images
-    are returned as MCP image content; other files as embedded resources. The
-    MCP process must share the DAZ host's filesystem. Arbitrary paths are not
-    accepted: the file must have been declared by this job.
-    """
-    status = await daz_get_request_status(request_id)
-    observation = status.get("observation") or {}
-    manifest = observation.get("output_manifest") or {}
-    outputs = manifest.get("outputs") or []
+
+def _select_artifact(outputs: list[dict[str, Any]], artifact: int | str,
+                     request_id: str) -> dict[str, Any]:
+    """The manifest entry *artifact* names: an index, artifact_id, path or label."""
     if not outputs:
         raise ToolError(f"Job {request_id} has not declared any artifacts")
-
-    selected: dict[str, Any] | None = None
     if isinstance(artifact, int):
         if artifact < 0 or artifact >= len(outputs):
             raise ToolError(
                 f"Artifact index {artifact} is outside the manifest range "
                 f"0..{len(outputs) - 1}"
             )
-        selected = outputs[artifact]
-    else:
-        selected = next(
-            (
-                item
-                for item in outputs
-                if item.get("path") == artifact or item.get("label") == artifact
-            ),
-            None,
-        )
-        if selected is None:
-            raise ToolError(f"Artifact is not in job {request_id}'s manifest: {artifact}")
+        return outputs[artifact]
+    for item in outputs:
+        if artifact in (item.get("artifact_id"), item.get("path"), item.get("label")):
+            return item
+    names = ", ".join(str(o.get("label") or o.get("filename") or o.get("path")) for o in outputs)
+    raise ToolError(f"Artifact is not in job {request_id}'s manifest: {artifact} "
+                    f"(declared: {names})")
 
+
+def _content(data: bytes, mime: str, filename: str) -> Any:
+    """MCP image content for an image, else an embedded resource."""
+    if mime.startswith("image/"):
+        return ImageContent(type="image", data=base64.b64encode(data).decode(), mimeType=mime)
+    uri = AnyUrl("file:///" + quote(filename or "artifact"))
+    if mime.startswith("text/") or mime in {"application/json", "application/xml"}:
+        resource: Any = TextResourceContents(uri=uri, mimeType=mime,
+                                             text=data.decode("utf-8", "replace"))
+    else:
+        resource = BlobResourceContents(uri=uri, mimeType=mime,
+                                        blob=base64.b64encode(data).decode())
+    return EmbeddedResource(type="resource", resource=resource)
+
+
+async def _fetch_local(request_id: str, artifact: int | str) -> Any:
+    """Read a manifest file from the MCP host's disk: for plugins without /artifacts."""
+    status = await daz_get_request_status(request_id)
+    observation = status.get("observation") or {}
+    outputs = (observation.get("output_manifest") or {}).get("outputs") or []
+    selected = _select_artifact(outputs, artifact, request_id)
     path_text = selected.get("path")
     if not isinstance(path_text, str) or not path_text:
         raise ToolError("The selected artifact has no usable path")
     path = Path(path_text)
     if not path.is_file():
         raise ToolError(
-            "The artifact is not readable from the MCP host. DAZ and the MCP "
-            f"must share a filesystem: {path_text}"
+            "This DAZ Studio plugin has no /artifacts route and the artifact is not "
+            f"readable from the MCP host: {path_text}. Upgrade the plugin, or run "
+            "the MCP server on the DAZ Studio machine."
         )
     if path.suffix.lower() in _IMAGE_SUFFIXES or selected.get("kind") == "image":
         return Image(path=path)
     return File(path=path)
+
+
+@mcp.tool(tags=_DEFAULT_TAG)
+async def daz_fetch_artifact(
+    request_id: str,
+    artifact: int | str = 0,
+    thumbnail: int | None = None,
+) -> Any:
+    """Fetch one file declared by a job's output manifest.
+
+    Select by zero-based manifest index, ``artifact_id``, exact path, or output
+    label. Render jobs declare their output images too. The file is downloaded
+    through DAZ Studio's server, so the MCP process need not run on the DAZ
+    machine. Images are returned as MCP image content; other files as embedded
+    resources (up to 20 MB). ``thumbnail`` (16-1024) returns a scaled PNG of an
+    image artifact, longest edge in pixels: a cheap preview of a large render.
+    Arbitrary paths are not accepted: the file must have been declared by this
+    job and lie in the server's allowed artifact folders.
+    """
+    if thumbnail is not None and not 16 <= thumbnail <= 1024:
+        raise ToolError(f"thumbnail must be 16-1024 pixels; got {thumbnail}")
+    client = get_async_daz_client()
+    try:
+        listing = await client.list_artifacts(request_id)
+    except daz_exc.ServerResponseError as exc:
+        if exc.error_code == "ROUTE_NOT_FOUND" and thumbnail is None:
+            return await _fetch_local(request_id, artifact)
+        if exc.status_code == 404:
+            raise ToolError(f"Job {request_id} is unknown to DAZ Studio (artifacts expire "
+                            "with the job after an hour)") from exc
+        handle_dazpy_error(exc)
+    except daz_exc.DazError as exc:
+        handle_dazpy_error(exc)
+
+    entry = _select_artifact(listing.get("artifacts") or [], artifact, request_id)
+    name = entry.get("filename") or Path(str(entry.get("path", ""))).name
+    if not entry.get("available", True):
+        raise ToolError(
+            f"DAZ Studio will not serve {entry.get('path')}: the file is missing or "
+            "outside the server's allowed artifact folders (security.artifact_roots "
+            "in /capabilities; configurable in the DazScriptServer pane)."
+        )
+    try:
+        if thumbnail is not None:
+            if entry.get("thumbnail_supported") is False:
+                raise ToolError(f"DAZ Studio cannot make a thumbnail of {name}")
+            data = await client.get_artifact_thumbnail(request_id, entry["artifact_id"],
+                                                       thumbnail)
+            return _content(data, "image/png", name)
+        size = entry.get("size")
+        if isinstance(size, int) and size > _MAX_INLINE_BYTES:
+            hint = (" Pass thumbnail=512 for a preview." if entry.get("thumbnail_supported")
+                    else "")
+            raise ToolError(f"{name} is {size / 1048576:.0f} MB, over the 20 MB inline "
+                            f"limit.{hint} It is at {entry.get('path')} on the DAZ machine.")
+        data = await client.download_artifact(request_id, entry["artifact_id"])
+    except daz_exc.DazError as exc:
+        handle_dazpy_error(exc)
+    mime = entry.get("content_type") or "application/octet-stream"
+    return _content(data, mime, name)
 
 
 @mcp.tool(tags=_DESKTOP_TAG)

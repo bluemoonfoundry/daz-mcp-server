@@ -38,6 +38,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_fetch_artifact` downloads through the server's `/artifacts` route
+  instead of reading the path from the MCP host's disk, so it works when the
+  MCP server runs on another machine, and it honours the server's allowed
+  artifact folders. It also accepts an `artifact_id`, fetches render outputs,
+  takes `thumbnail=<px>` for a scaled PNG preview, and refuses files over
+  20 MB (suggesting a thumbnail). With a plugin that has no `/artifacts`
+  route it still reads the file locally.
 - `daz_set_emotion`, `daz_set_body_language` and `daz_direct_gaze` are built
   on dazpy primitives and send no DazScript of their own. The registered
   `vangard-set-emotion` script is removed.

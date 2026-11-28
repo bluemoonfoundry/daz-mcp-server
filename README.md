@@ -145,7 +145,7 @@ selection predictable by exposing nine task tools (four job tools and five scene
 - `daz_inspect_scene` — inspect the scene before acting
 - `daz_observe_job` — poll, collect, or cancel a queued job
 - `daz_run_script_job` — queue a `.dsa`/`.ds` script file on the DAZ Studio machine as an async job
-- `daz_fetch_artifact` — fetch an output declared by that job's manifest
+- `daz_fetch_artifact` — fetch an output declared by that job's manifest (render jobs declare their images), downloaded through the DAZ server so it works from another machine; `thumbnail=` for a cheap preview
 - `daz_recipe_validate`, `daz_recipe_plan`, `daz_recipe_apply`, `daz_recipe_observe`, `daz_recipe_render` — declarative scene recipes: validate → plan → apply → render, with hand-edit conflict handling (`ask` / `recipe_wins` / `scene_wins` / per-path `resolutions`). Schema: `daz://recipe/schema` resource; guide: [`src/daz_mcp_server/guides/recipe.md`](src/daz_mcp_server/guides/recipe.md)
 
 Static DazScript guidance is available as the `daz://help/{topic}` resource,
