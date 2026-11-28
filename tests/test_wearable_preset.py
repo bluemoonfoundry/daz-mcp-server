@@ -140,6 +140,8 @@ class TestSaveWearablePreset:
                         "include_simulation_data": True, "compress": False}
 
     async def test_existing_file_refused_without_overwrite(self, mock_daz, monkeypatch, tmp_path):
+        # CI runs on Linux without pywinauto; the check under test comes after it.
+        monkeypatch.setattr(content._ui_automation, "_require_pywinauto", lambda: None)
         trigger = mock_daz.post("/scripts/vangard-trigger-wearable-save/async")
         existing = tmp_path / "Heels.duf"
         existing.write_text("{}")
@@ -148,6 +150,7 @@ class TestSaveWearablePreset:
         assert not trigger.called
 
     async def test_refuses_on_studio_4_before_any_dialog(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(content._ui_automation, "_require_pywinauto", lambda: None)
         with respx.mock(base_url=BASE_URL, assert_all_called=False) as router:
             router.get("/capabilities").mock(
                 return_value=httpx.Response(200, json={"studio": {"version": "4.24"}}))
