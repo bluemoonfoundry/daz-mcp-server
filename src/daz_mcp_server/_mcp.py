@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from contextlib import asynccontextmanager
 from importlib.metadata import version as _package_version
-from typing import Any
+from typing import Any, Awaitable, Callable, TypeVar
 
 import httpx
 from dazpy.aio import AsyncDazClient
@@ -29,6 +29,8 @@ from . import _compat
 from ._session_stats import SessionStatsMiddleware
 from ._errors import handle_dazpy_error
 from ._registry import _register_scripts
+
+_T = TypeVar("_T")
 
 
 # ---------------------------------------------------------------------------
@@ -88,21 +90,29 @@ async def _execute(script: str, args: dict[str, Any] | None = None) -> Any:
     return data.get("result")
 
 
-async def _execute_by_id(script_id: str, args: dict[str, Any] | None = None) -> Any:
-    """Call a registered script by ID; re-registers once on 404 (DAZ Studio restart)."""
+async def _call_registered(call: Callable[[AsyncDazClient], Awaitable[_T]]) -> _T:
+    """Run *call* against the client; on a 404 (DAZ Studio restarted and lost the
+    session-only registry) re-register the scripts and retry once. dazpy errors
+    become ToolErrors."""
     client = get_async_daz_client()
     try:
-        result = await client.execute_registered(script_id, args)
+        return await call(client)
     except daz_exc.ServerResponseError as exc:
         if exc.status_code != 404:
             handle_dazpy_error(exc)
-        await _register_scripts(client)
-        try:
-            result = await client.execute_registered(script_id, args)
-        except daz_exc.DazError as retry_exc:
-            handle_dazpy_error(retry_exc)
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
+    await _register_scripts(client)
+    try:
+        return await call(client)
+    except daz_exc.DazError as exc:
+        handle_dazpy_error(exc)
+        raise  # unreachable: handle_dazpy_error always raises
+
+
+async def _execute_by_id(script_id: str, args: dict[str, Any] | None = None) -> Any:
+    """Call a registered script by ID and unwrap its result value."""
+    result = await _call_registered(lambda c: c.execute_registered(script_id, args))
     return result.value
 
 
@@ -111,19 +121,8 @@ async def _execute_by_id_async(
     args: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Submit a registered script for async execution; returns immediately with request_id."""
-    client = get_async_daz_client()
-    try:
-        request_id = await client.execute_registered_async_submit(script_id, args)
-    except daz_exc.ServerResponseError as exc:
-        if exc.status_code != 404:
-            handle_dazpy_error(exc)
-        await _register_scripts(client)
-        try:
-            request_id = await client.execute_registered_async_submit(script_id, args)
-        except daz_exc.DazError as retry_exc:
-            handle_dazpy_error(retry_exc)
-    except daz_exc.DazError as exc:
-        handle_dazpy_error(exc)
+    request_id = await _call_registered(
+        lambda c: c.execute_registered_async_submit(script_id, args))
     return {"request_id": request_id, "status": "queued"}
 
 

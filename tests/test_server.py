@@ -279,6 +279,40 @@ async def test_execute_by_id_retries_on_404(mock_daz):
     assert call_count == 2
 
 
+async def test_execute_by_id_async_retries_on_404(mock_daz):
+    """The async-submit path shares the re-register-on-404 retry (a4m.19)."""
+    from daz_mcp_server._mcp import _execute_by_id_async
+    calls = []
+
+    def submit(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(404, json={"success": False, "error": "Script not found"})
+        return httpx.Response(200, json={"success": True, "request_id": "job-7",
+                                         "status": "queued"})
+
+    mock_daz.post("/scripts/vangard-x/async").mock(side_effect=submit)
+    register = mock_daz.post("/scripts/register").mock(
+        return_value=httpx.Response(200, json={"success": True, "id": "x", "updated": False})
+    )
+    assert await _execute_by_id_async("vangard-x") == {"request_id": "job-7",
+                                                      "status": "queued"}
+    assert len(calls) == 2 and register.called
+
+
+async def test_execute_by_id_non_404_is_not_retried(mock_daz):
+    """Only a 404 triggers re-registration; other server errors map to ToolError."""
+    from daz_mcp_server._mcp import _execute_by_id
+    route = mock_daz.post("/scripts/vangard-x/execute").mock(
+        return_value=httpx.Response(400, json={"success": False, "error_code": "BAD_REQUEST",
+                                               "error": "nope", "retryable": False})
+    )
+    register = mock_daz.post("/scripts/register")
+    with pytest.raises(ToolError, match="nope"):
+        await _execute_by_id("vangard-x")
+    assert route.call_count == 1 and not register.called
+
+
 # ---------------------------------------------------------------------------
 # daz_render — POST /render, then wait on the request
 # ---------------------------------------------------------------------------

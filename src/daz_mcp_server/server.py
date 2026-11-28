@@ -25,6 +25,7 @@ ACTIVE_PROFILE = configure_profile(mcp)
 
 # Re-export every tool function so `from daz_mcp_server.server import daz_x`
 # keeps working regardless of which tools/<module>.py it actually lives in.
+# tests/test_server_reexports.py fails if a tools module is missing here.
 from .tools.spatial import *  # noqa: F401,F403
 from .tools.transform import *  # noqa: F401,F403
 from .tools.scene import *  # noqa: F401,F403
@@ -40,6 +41,8 @@ from .tools.cinematic import *  # noqa: F401,F403
 from .tools.wardrobe import *  # noqa: F401,F403
 from .tools.hair import *  # noqa: F401,F403
 from .tools.shell import *  # noqa: F401,F403
+from .tools.workflow import *  # noqa: F401,F403
+from .tools.recipe import *  # noqa: F401,F403
 
 
 def main() -> None:
