@@ -10,6 +10,17 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_save_wearable_preset` can re-save a preset repeatedly, as a product
+  workflow needs: `overwrite=True` answers Studio's "File Already Exists"
+  prompt (an existing file is refused without it, before any dialog opens);
+  `include_pose=True` ticks the Pose tab's "Include Pose Settings in Preset"
+  with `pose_selection="modified"` (Check Only > Check All Modified Only:
+  only what differs from default, e.g. a heel pose) or `"all"`; and
+  `include_simulation_data` / `compress` are set on every save. It refuses on
+  DAZ Studio 4 and cancels the dialog on any failure. Verified live on DS 6.26
+  with a figure in posed high heels: 16 pose entries saved (4,412 with
+  `"all"`), three overwrite re-saves in a row, and loading the preset onto
+  the reset figure restores the heels and the foot pose.
 - `daz_save_modifier_asset` (`content` domain, Windows only): saves named
   morphs of a node as Content-Library Modifier Assets (`.dsf`), so they load
   with the item in every scene. Studio's script API writes nothing for this

@@ -190,26 +190,123 @@ _WEARABLES_ACCEPT_BTN = f"{_WEARABLES_DLG}.BasicDlgButtonGrpBox.BasicDlgAcceptDi
 _WEARABLES_CANCEL_BTN = f"{_WEARABLES_DLG}.BasicDlgButtonGrpBox.BasicDlgCancelDialogBtn"
 
 
-def drive_wearable_preset_save(output_path: str, dialog_timeout: float = 30.0) -> dict:
-    """Drive the two native dialogs behind "File > Save As > Wearable(s)
-    Preset" to completion, once the DazScript side has already selected the
-    target figure and triggered ``DzWearablesAssetFilterAction``.
+_FILE_EXISTS_TITLE = "File Already Exists"
+_FILE_EXISTS_YES_BTN = "App.FileAlreadyExistsMsgBox.qt_msgbox_buttonbox.YesBtn"
+_WEARABLES_TITLE = "Wearable(s) Preset Save Options"
+_WEARABLES_TABS = f"{_WEARABLES_DLG}.AssetNodeHierarchyFilterTabWgt.qt_tabwidget_stackedwidget"
+_WEARABLES_POSE = f"{_WEARABLES_TABS}.AssetFilterPosingPropertiesWgt"
+_WEARABLES_POSE_INCLUDE_CBX = f"{_WEARABLES_POSE}.AssetFilterPoseIncludeCbx"
+_WEARABLES_POSE_MENU_BTN = f"{_WEARABLES_POSE}.AssetFilterPoseAdvancedOptionsBtn"
+_WEARABLES_FILE_OPTS = f"{_WEARABLES_DLG}.AssetFilterFileOptionsGbx"
+_WEARABLES_SIM_DATA_CBX = f"{_WEARABLES_FILE_OPTS}.AssetFilterSaveSimulationDataCbx"
+_WEARABLES_COMPRESS_CBX = f"{_WEARABLES_FILE_OPTS}.AssetFilterCompressFileCbx"
+# The Pose tab's property-tree menu (the same one right-clicking the tree opens):
+# pose_selection -> (submenu, item). Verified live on DS 6.26.
+_POSE_SELECTION_MENU = {"modified": ("Check Only", "Check All Modified Only")}
 
-    Must be called from a worker thread (all pywinauto/win32 calls here are
-    blocking) — see ``daz_save_wearable_preset``'s ``asyncio.to_thread`` use.
 
-    Bundles **every currently fitted/parented item on the selected figure**
-    into the preset — this is the dialog's own default behavior (its node
-    checklist has no confirmed UIA toggle mechanism; see module docstring's
-    referenced bug entry) and was not overridden. Callers who only want a
-    specific item bundled should ensure nothing else is fitted to the figure
-    first.
+def _popup_windows(pid: int) -> list[int]:
+    """Visible Qt popup menus of the Studio process (class ``Qt6...QWindowPopup...``)."""
+    found: list[int] = []
+
+    def cb(hwnd: int, _):
+        try:
+            if (win32gui.IsWindowVisible(hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                    and "QWindowPopup" in win32gui.GetClassName(hwnd)):
+                found.append(hwnd)
+        except Exception:  # noqa: BLE001 - a window closing mid-enumeration
+            pass
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return found
+
+
+def _close_popups(pid: int) -> None:
+    """Escape every open popup menu. The pose menu and its submenu stay open
+    after an item is invoked (verified live), and would swallow the Accept."""
+    for _ in range(3):
+        popups = _popup_windows(pid)
+        if not popups:
+            return
+        for hwnd in popups:
+            win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
+            win32gui.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0)
+        time.sleep(0.4)
+
+
+def _set_checkbox(win, auto_id: str, checked: bool) -> None:
+    box = win.child_window(auto_id=auto_id, control_type="CheckBox")
+    if bool(box.get_toggle_state()) != checked:
+        box.toggle()
+    if bool(box.get_toggle_state()) != checked:
+        raise ToolError(f"Could not set {auto_id.rsplit('.', 1)[-1]} to {checked}.")
+
+
+def _apply_pose_selection(pid: int, win, selection: str) -> None:
+    """Open the pose property menu from its button (no mouse) and pick
+    ``selection``'s submenu item, e.g. Check Only > Check All Modified Only."""
+    submenu, item = _POSE_SELECTION_MENU[selection]
+    before = set(_popup_windows(pid))
+    win.child_window(auto_id=_WEARABLES_POSE_MENU_BTN, control_type="Button").invoke()
+    time.sleep(0.8)
+    menus = [h for h in _popup_windows(pid) if h not in before]
+    if not menus:
+        raise ToolError("The Pose tab's property menu did not open.")
+    menu = Application(backend="uia").connect(handle=menus[0]).window(handle=menus[0])
+    menu.child_window(title=submenu, control_type="MenuItem").expand()
+    time.sleep(0.6)
+    subs = [h for h in _popup_windows(pid) if h not in before and h not in menus]
+    if not subs:
+        raise ToolError(f"The {submenu!r} submenu did not open.")
+    sub = Application(backend="uia").connect(handle=subs[0]).window(handle=subs[0])
+    sub.child_window(title=item, control_type="MenuItem").invoke()
+    time.sleep(0.6)
+
+
+def _cancel_options_dialog(pid: int, hwnd: int) -> None:
+    _close_popups(pid)
+    if not _is_open(hwnd):
+        return
+    try:
+        _invoke_qt_button(hwnd, _WEARABLES_CANCEL_BTN)
+    except Exception:  # noqa: BLE001 - Cancel not reachable: close it anyway
+        _close_dialog(hwnd)
+
+
+def drive_wearable_preset_save(
+    output_path: str,
+    dialog_timeout: float = 30.0,
+    *,
+    overwrite: bool = False,
+    include_pose: bool = False,
+    pose_selection: str = "modified",
+    include_simulation_data: bool = True,
+    compress: bool = True,
+) -> dict:
+    """Drive the dialogs behind "File > Save As > Wearable(s) Preset" to
+    completion, once the DazScript side has selected the figure and triggered
+    ``DzWearablesAssetFilterAction`` (worker thread only).
+
+    Filtered Save (native) -> "File Already Exists" (only when overwriting;
+    Yes) -> "Wearable(s) Preset Save Options": file options, then optionally
+    the Pose tab's "Include Pose Settings in Preset" and a property selection
+    (``"modified"`` = Check Only > Check All Modified Only, ``"all"`` = the
+    checkbox alone) -> Accept. Every currently fitted/parented item is bundled
+    (the Wearable tab's default; its node list exposes no toggles). On any
+    failure the options dialog is cancelled rather than left open. DS 6.26
+    control ids verified live (2026-11-28); DS4's Qt 4 exposes none of them.
     """
     _require_pywinauto()
+    if pose_selection not in ("all", *_POSE_SELECTION_MENU):
+        raise ToolError(f"pose_selection must be 'all' or 'modified'; got {pose_selection!r}")
     pid = find_daz_studio_pid()
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    existed = out.exists()
+    started = time.time() - 2.0
 
     save_hwnd = _find_window(
         pid, lambda title, cls: title == "Filtered Save" and cls == "#32770", dialog_timeout
@@ -217,26 +314,48 @@ def drive_wearable_preset_save(output_path: str, dialog_timeout: float = 30.0) -
     _set_native_filename_field(save_hwnd, "1001", str(out))
     _click_native_dialog_button(save_hwnd, 1)  # "&Speichern" / Save
 
-    options_hwnd = _find_window(
-        pid, lambda title, _cls: title == "Wearable(s) Preset Save Options", dialog_timeout
-    )
-    _invoke_qt_button(options_hwnd, _WEARABLES_ACCEPT_BTN)
-    _wait_until_closed(options_hwnd, dialog_timeout)
+    if existed:
+        yes_hwnd = _find_window(pid, lambda title, _cls: title == _FILE_EXISTS_TITLE,
+                                dialog_timeout)
+        if not overwrite:  # the tool refuses earlier; never overwrite by accident
+            _close_dialog(yes_hwnd)
+            raise ToolError(f"{out} exists; pass overwrite=True to replace it.")
+        _invoke_qt_button(yes_hwnd, _FILE_EXISTS_YES_BTN)
 
-    # DAZ Studio finishes writing the file a moment after the dialog visually
-    # closes — confirmed live: an immediate one-shot exists() check raced the
-    # write and false-negatived on a file that appeared correctly a fraction
-    # of a second later. Poll briefly instead of trusting dialog-closed as
-    # "file fully written".
+    options_hwnd = _find_window(pid, lambda title, _cls: title == _WEARABLES_TITLE,
+                                dialog_timeout)
+    # Connect by hwnd: a Desktop lookup by title does not find this dialog.
+    win = Application(backend="uia").connect(handle=options_hwnd).window(handle=options_hwnd)
+    try:
+        _set_checkbox(win, _WEARABLES_SIM_DATA_CBX, include_simulation_data)
+        _set_checkbox(win, _WEARABLES_COMPRESS_CBX, compress)
+        if include_pose:
+            win.child_window(title="Pose", control_type="TabItem").select()
+            time.sleep(0.6)
+            # Default off and not remembered between saves: set it every time.
+            _set_checkbox(win, _WEARABLES_POSE_INCLUDE_CBX, True)
+            if pose_selection != "all":
+                _apply_pose_selection(pid, win, pose_selection)
+        _close_popups(pid)
+        _invoke_qt_button(options_hwnd, _WEARABLES_ACCEPT_BTN)
+        _wait_until_closed(options_hwnd, dialog_timeout)
+    except Exception:
+        _cancel_options_dialog(pid, options_hwnd)
+        raise
+
+    # Studio finishes writing a moment after the dialog closes (confirmed
+    # live). On an overwrite the file already exists, so wait for a new mtime.
     write_deadline = time.monotonic() + min(dialog_timeout, 10.0)
-    while not out.exists() and time.monotonic() < write_deadline:
+    while time.monotonic() < write_deadline:
+        if out.exists() and out.stat().st_mtime >= started:
+            break
         time.sleep(0.2)
-    if not out.exists():
-        raise ToolError(
-            f"Save dialog sequence completed but the expected output file was not "
-            f"found: {out}"
-        )
-    return {"success": True, "outputPath": str(out)}
+    if not (out.exists() and out.stat().st_mtime >= started):
+        raise ToolError(f"The save dialogs completed but {out} was not (re)written.")
+    return {"success": True, "outputPath": str(out), "overwrote": existed,
+            "includePose": include_pose,
+            "poseSelection": pose_selection if include_pose else None,
+            "includeSimulationData": include_simulation_data, "compress": compress}
 
 
 # "Create New <Thing>" confirmation dialogs (Geometry Shell, Strand-Based Hair)
