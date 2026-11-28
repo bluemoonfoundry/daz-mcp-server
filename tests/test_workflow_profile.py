@@ -68,9 +68,9 @@ def test_compact_profile_exposes_only_workflow_tools_and_help_resources():
 
 def test_profiles_resource_describes_every_compact_tool():
     text = workflow.daz_profiles_resource()
-    assert "ten" in text and "nine tools" not in text
-    for name in ("validate", "plan", "apply", "observe", "render"):
-        assert name in text
+    assert f"exposes {len(DEFAULT_TOOLS)} tools" in text
+    for name in sorted(DEFAULT_TOOLS):
+        assert f"`{name}`" in text, name
     assert "daz://guide/recipe" in text
 
 
@@ -352,6 +352,15 @@ def test_profiles_resource_describes_desktop():
     assert "Claude Desktop" in text
     for name in ("daz_execute", "daz_submit_script", "daz_write_script"):
         assert f"`{name}`" in text, name
+
+
+def test_profiles_resource_lists_every_desktop_tool():
+    """The text is generated from the registered tags, not hand-kept (a4m.18)."""
+    desktop = set(_profile_snapshot("desktop")["tools"])
+    text = workflow.daz_profiles_resource()
+    for name in sorted(desktop - DEFAULT_TOOLS):
+        assert f"`{name}`" in text, name
+    assert f"{len(desktop - DEFAULT_TOOLS)} extra tools" in text
 
 
 class _FakeAsyncClient:

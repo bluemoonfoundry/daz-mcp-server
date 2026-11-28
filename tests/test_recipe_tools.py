@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fastmcp.exceptions import ResourceError
 from dazpy.exceptions import RecipeNotAppliedError
 
 from daz_mcp_server.tools import recipe
@@ -129,8 +130,14 @@ def test_schema_resource_serves_v1_and_v2():
 
 
 def test_schema_resource_unsupported_version_is_clear():
-    with pytest.raises(ValueError, match="unsupported recipe schema version"):
+    with pytest.raises(ResourceError, match="unsupported recipe schema version.*available: 1, 2"):
         recipe.daz_recipe_schema_version_resource("3")
+
+
+def test_schema_resource_non_numeric_version_is_clear():
+    """daz://recipe/schema/abc names the supported versions instead of crashing (a4m.18)."""
+    with pytest.raises(ResourceError, match="unsupported recipe schema version 'abc'.*1, 2"):
+        recipe.daz_recipe_schema_version_resource("abc")
 
 
 async def test_validate_tool_accepts_v2_recipe(monkeypatch):

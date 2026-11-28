@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+import pkgutil
 
 from fastmcp import FastMCP
 
@@ -56,6 +57,25 @@ def domain_tool_names(domain: str) -> set[str]:
             and value.__module__ == module.__name__
         )
     return names
+
+
+def _tool_modules():
+    import daz_mcp_server.tools as tools_pkg  # pylint: disable=import-outside-toplevel
+    for info in pkgutil.iter_modules(tools_pkg.__path__):
+        yield importlib.import_module(f"{tools_pkg.__name__}.{info.name}")
+
+
+def tagged_tool_names(tag: str) -> list[str]:
+    """Sorted names of the registered tools carrying *tag* (e.g. ``default``)."""
+    names = set()
+    for module in _tool_modules():
+        for name, value in vars(module).items():
+            meta = getattr(value, "__fastmcp__", None)
+            if (name.startswith("daz_") and getattr(meta, "type", None) == "tool"
+                    and getattr(value, "__module__", None) == module.__name__
+                    and tag in (getattr(meta, "tags", None) or ())):
+                names.add(meta.name or name)
+    return sorted(names)
 
 
 def parse_profile(value: str) -> tuple[str, list[str]]:

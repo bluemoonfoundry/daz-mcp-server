@@ -27,6 +27,7 @@ from .. import _compat
 from .._client import get_async_daz_client
 from .._errors import handle_dazpy_error
 from .._guides import guide_index, read_guide
+from .._profile import DOMAINS, PROFILE_TAGS, tagged_tool_names
 from .._mcp import _execute_raw, check_idempotency_key, mcp, with_args_variable
 from .render import (
     OBSERVE_WAIT_SECONDS,
@@ -329,29 +330,34 @@ def daz_guide_resource(name: str) -> str:
     return read_guide(name)
 
 
+def _code_list(names: list[str]) -> str:
+    return ", ".join(f"`{name}`" for name in names)
+
+
 @mcp.resource("daz://profiles")
 def daz_profiles_resource() -> str:
     """Describe the compact, desktop and expert MCP profiles."""
+    compact = tagged_tool_names(next(iter(PROFILE_TAGS["compact"])))
+    desktop_extra = [n for n in tagged_tool_names("desktop") if n not in compact]
+    recipe_tools = [n for n in compact if n.startswith("daz_recipe_")]
     return (
-        "The default compact profile exposes ten tools. Four job tools: inspect "
-        "scene, run script job, observe job, and fetch artifact. A quick look: "
-        "preview (a viewport render returned as an image). Five "
-        "scene recipe tools: recipe validate, plan, apply, observe, and render "
-        "(the declarative way to build a scene; see daz://guide/recipe and the "
+        f"The default compact profile exposes {len(compact)} tools: "
+        f"{_code_list(compact)}. The job tools inspect the scene, run and observe "
+        "script jobs and fetch artifacts; `daz_preview` is a quick look (a "
+        f"viewport render returned as an image); the {len(recipe_tools)} "
+        "recipe tools (validate, plan, apply, observe, render) are the "
+        "declarative way to build a scene (see daz://guide/recipe and the "
         "daz://recipe/schema resource).\n\n"
         "Set DAZ_MCP_PROFILE=desktop for clients that cannot write files on the "
         "DAZ Studio machine, such as Claude Desktop. It keeps every compact tool "
-        "and adds direct scripting: `daz_execute` runs DazScript and returns its "
+        "and adds direct scripting (`daz_execute` runs DazScript and returns its "
         "result, `daz_submit_script` queues inline DazScript as a job, and "
         "`daz_write_script` has DAZ Studio save a .dsa file and returns its path "
-        "for `daz_run_script_job`. It also adds `daz_script_help`, "
-        "`daz_validate_script`, `daz_explain_last_error`, `daz_status` and "
-        "read-only scene tools (nodes, selection, cameras, lights, render "
-        "settings).\n\n"
+        "for `daz_run_script_job`) plus read-only scene tools. Its "
+        f"{len(desktop_extra)} extra tools: {_code_list(desktop_extra)}.\n\n"
         "Add tool domains after a comma to get only the detailed tools a task "
-        "needs, e.g. DAZ_MCP_PROFILE=desktop,render,camera. Domains: scene, "
-        "figure, camera, render, animation, cinematic, materials, wardrobe, "
-        "content, scripting.\n\n"
+        "needs, e.g. DAZ_MCP_PROFILE=desktop,render,camera. Domains: "
+        f"{', '.join(DOMAINS)}.\n\n"
         "Set DAZ_MCP_PROFILE=expert to expose the full low-level DAZ operation "
         "catalogue (about 65k tokens of tool descriptions). Worked examples for "
         "those tools are in daz://guide/tool_examples."

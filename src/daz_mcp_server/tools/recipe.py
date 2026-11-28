@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 from dazpy import recipe as dz_recipe
+from fastmcp.exceptions import ResourceError
 from dazpy.exceptions import RecipeNotAppliedError, RecipeValidationError
 
 from .._annotations import CREATE, EDIT, READ_ONLY
@@ -198,4 +199,11 @@ def daz_recipe_schema_resource() -> str:
 @mcp.resource("daz://recipe/schema/{version}")
 def daz_recipe_schema_version_resource(version: str) -> str:
     """JSON Schema for scene recipes of a given version (1 or 2)."""
-    return json.dumps(dz_recipe.recipe_schema(int(version)))
+    try:
+        number: int | str = int(version)
+    except ValueError:
+        number = version  # recipe_schema rejects it and names the supported versions
+    try:
+        return json.dumps(dz_recipe.recipe_schema(number))  # type: ignore[arg-type]
+    except ValueError as e:
+        raise ResourceError(str(e)) from e
