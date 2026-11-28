@@ -881,6 +881,17 @@ async def test_daz_wait_for_request_polls_until_complete(mock_daz):
     assert result["result"]["done"] is True
 
 
+@pytest.mark.parametrize("final", ["completed_after_cancel_request", "completed_after_stale"])
+async def test_daz_wait_for_request_ends_on_every_completed_state(mock_daz, final):
+    mock_daz.get("/requests/render-abc/status").mock(
+        return_value=_status_response("render-abc", final))
+    mock_daz.get("/requests/render-abc/result").mock(
+        return_value=_result_response("render-abc", status=final, result=7))
+    result = await daz_wait_for_request("render-abc", poll_interval_seconds=0.0,
+                                        timeout_seconds=0.0)
+    assert result["result"] == 7
+
+
 async def test_daz_wait_for_request_failed(mock_daz):
     mock_daz.get("/requests/render-abc/status").mock(
         return_value=_status_response("render-abc", "failed")

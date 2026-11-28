@@ -30,7 +30,10 @@ SYNC_WAIT_SECONDS = float(os.environ.get("DAZ_MCP_SYNC_WAIT_SECONDS", "300"))
 # Longest single server long-poll inside one wait, so progress can be
 # reported between polls.
 _LONG_POLL_CHUNK_SECONDS = 5
-_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+# The server's final job states (openapi RequestStatus). ``stale`` and
+# ``cancel_requested`` are not final: the script may still return.
+_COMPLETED = frozenset({"completed", "completed_after_cancel_request", "completed_after_stale"})
+_TERMINAL = _COMPLETED | {"failed", "cancelled"}
 
 
 class StillRunningError(ToolError):
@@ -948,7 +951,7 @@ async def daz_wait_for_request(
         await reporter.report(status)
         state = status.get("status", "unknown")
 
-        if state == "completed":
+        if state in _COMPLETED:
             return await daz_get_request_result(request_id, wait=False)
         if state == "failed":
             raise ToolError(f"Async request failed: {status.get('error', 'unknown error')}")
