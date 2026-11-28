@@ -4,7 +4,7 @@ Read this before any DAZ Studio session involving cameras, lighting, posing, or 
 
 ## MCP Surface
 
-Normal sessions use the compact MCP profile. It has ten tools.
+Normal sessions use the compact MCP profile. It has nine tools.
 
 To build a scene declaratively, use the five scene recipe tools: describe the
 scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
@@ -12,11 +12,10 @@ scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
 `daz_recipe_observe` at any time. Re-applying an edited recipe changes only what
 changed and never silently overwrites hand edits. See `daz://guide/recipe`.
 
-For anything a recipe cannot express, the five job tools form one workflow:
+For anything a recipe cannot express, the four job tools form one workflow:
 
 1. `daz_inspect_scene` before choosing a script.
-2. `daz_run_script_job` for repeatable scene work, or `daz_submit_job` for
-   a general file-backed DazScript job.
+2. `daz_run_script_job` to queue a `.dsa`/`.ds` file as a job.
 3. `daz_observe_job` for live progress and the terminal result.
 4. `daz_fetch_artifact` for an image or file declared in the job manifest.
 
@@ -25,7 +24,7 @@ inline scripts do not preserve the script filename or its relative includes.
 Static DazScript reference material lives at `daz://help/{topic}`.
 
 In the `desktop` profile (`DAZ_MCP_PROFILE=desktop`, for clients such as
-Claude Desktop that cannot write files on the DAZ Studio machine) the same ten
+Claude Desktop that cannot write files on the DAZ Studio machine) the same nine
 tools are there, plus direct scripting. Use `daz_execute` for a short script
 whose result you want back, `daz_submit_script` to queue a long inline script
 as a job (observe it with `daz_observe_job`), and `daz_write_script` to have

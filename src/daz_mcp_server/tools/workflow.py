@@ -71,20 +71,6 @@ async def daz_inspect_scene() -> dict[str, Any]:
 
 
 @mcp.tool(tags=_DEFAULT_TAG)
-async def daz_submit_job(
-    script_file: str,
-    args: dict[str, Any] | None = None,
-    report_file: str | None = None,
-) -> dict[str, Any]:
-    """Submit a file-backed DazScript job and return immediately.
-
-    This is the general escape hatch for file-backed work.  Prefer a unique ``report_file`` so observation can
-    expose structured progress, logs, and an output manifest.
-    """
-    return await daz_execute_file_async(script_file, args, report_file)
-
-
-@mcp.tool(tags=_DEFAULT_TAG)
 async def daz_observe_job(
     request_id: str,
     action: Literal["status", "result", "cancel"] = "status",
@@ -112,9 +98,12 @@ async def daz_run_script_job(
 ) -> dict[str, Any]:
     """Run a .dsa/.ds script file through the asynchronous job boundary.
 
-    The script owns its own scene construction and run manifest; this tool
-    only supplies parameters and queues it. The file must be a ``.dsa`` or
-    ``.ds`` file. Poll the returned request with ``daz_observe_job``.
+    This is the escape hatch for any file-backed work a recipe cannot express.
+    The file must be a ``.dsa`` or ``.ds`` file on the DAZ Studio machine; it
+    reads ``parameters`` through ``getArguments()[0]``. Pass a unique
+    ``report_file`` (JSONL) so ``daz_observe_job`` can show structured
+    progress, logs and an output manifest. Poll the returned request with
+    ``daz_observe_job``.
     """
     suffix = Path(script_file).suffix.lower()
     if suffix not in {".ds", ".dsa"}:
@@ -211,7 +200,7 @@ async def daz_write_script(name: str, script: str) -> dict[str, Any]:
     DAZ Studio itself writes the file, into ``daz-mcp-scripts`` under its temp
     folder, so this works even when you cannot write files on that machine
     (for example from Claude Desktop). Pass the returned ``path`` to
-    ``daz_run_script_job`` or ``daz_submit_job``. ``name`` is a plain file name
+    ``daz_run_script_job``. ``name`` is a plain file name
     (letters, digits, ``_`` and ``-``, up to 64 characters); ``.dsa`` is added
     unless it ends in ``.dsa`` or ``.ds``. Writing the same name again replaces
     the file. The file is saved exactly as given: inside it, read job
@@ -256,8 +245,8 @@ def daz_guide_resource(name: str) -> str:
 def daz_profiles_resource() -> str:
     """Describe the compact, desktop and expert MCP profiles."""
     return (
-        "The default compact profile exposes ten tools. Five job tools: inspect "
-        "scene, submit job, observe job, run script job, and fetch artifact. Five "
+        "The default compact profile exposes nine tools. Four job tools: inspect "
+        "scene, run script job, observe job, and fetch artifact. Five "
         "scene recipe tools: recipe validate, plan, apply, observe, and render "
         "(the declarative way to build a scene; see daz://guide/recipe and the "
         "daz://recipe/schema resource).\n\n"

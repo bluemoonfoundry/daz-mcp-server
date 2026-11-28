@@ -134,17 +134,16 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 162 registered tools) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (9 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 161 registered tools) |
 
 ### Tool profiles
 
 The default `compact` profile is the normal model-facing API. It keeps tool
-selection predictable by exposing ten task tools (five job tools and five scene-recipe tools):
+selection predictable by exposing nine task tools (four job tools and five scene-recipe tools):
 
 - `daz_inspect_scene` — inspect the scene before acting
-- `daz_submit_job` — queue general file-backed DazScript work
 - `daz_observe_job` — poll, collect, or cancel a queued job
-- `daz_run_script_job` — run a `.dsa`/`.ds` script file as an async job through the same job boundary
+- `daz_run_script_job` — queue a `.dsa`/`.ds` script file on the DAZ Studio machine as an async job
 - `daz_fetch_artifact` — fetch an output declared by that job's manifest
 - `daz_recipe_validate`, `daz_recipe_plan`, `daz_recipe_apply`, `daz_recipe_observe`, `daz_recipe_render` — declarative scene recipes: validate → plan → apply → render, with hand-edit conflict handling (`ask` / `recipe_wins` / `scene_wins` / per-path `resolutions`). Schema: `daz://recipe/schema` resource; guide: [`src/daz_mcp_server/guides/recipe.md`](src/daz_mcp_server/guides/recipe.md)
 
@@ -156,7 +155,7 @@ The compact job tools run `.dsa` files that already exist on the DAZ Studio
 machine, which suits clients that can write files there (Claude Code, an IDE
 agent). **Claude Desktop cannot**: a script it writes lives in its own sandbox,
 so the path it passes does not exist on your PC. Use the `desktop` profile
-there (`DAZ_MCP_PROFILE=desktop`). It keeps all ten compact tools and adds:
+there (`DAZ_MCP_PROFILE=desktop`). It keeps all nine compact tools and adds:
 
 - `daz_execute` — run inline DazScript and get its result back
 - `daz_submit_script` — queue inline DazScript as a background job (observe it with `daz_observe_job`)
@@ -3687,7 +3686,7 @@ daz-mcp-server/
 │   ├── dazscript_docs.json    # DazScript documentation (daz_script_help)
 │   └── tools/
 │       ├── __init__.py        # Imports all modules (registers decorators)
-│       ├── workflow.py        # Compact job tools (5) and desktop inline-script tools (2) (7 tools)
+│       ├── workflow.py        # Compact job tools (4) and desktop inline-script tools (2) (6 tools)
 │       ├── recipe.py          # Scene recipes: validate, plan, apply, observe, render; compact profile (5 tools)
 │       ├── spatial.py         # World position, bounding box, distance, layout (7 tools)
 │       ├── transform.py       # Node properties, batch ops, visibility, selection (8 tools)
@@ -3713,7 +3712,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (162 tools registered; 10 visible in the default `compact` profile, 23 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (161 tools registered; 9 visible in the default `compact` profile, 22 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

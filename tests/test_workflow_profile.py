@@ -19,7 +19,6 @@ DEFAULT_TOOLS = {
     "daz_inspect_scene",
     "daz_run_script_job",
     "daz_observe_job",
-    "daz_submit_job",
     "daz_recipe_validate",
     "daz_recipe_plan",
     "daz_recipe_apply",
@@ -68,7 +67,7 @@ def test_compact_profile_exposes_only_workflow_tools_and_help_resources():
 
 def test_profiles_resource_describes_every_compact_tool():
     text = workflow.daz_profiles_resource()
-    assert "ten" in text and "five" not in text
+    assert "nine" in text and "ten tools" not in text
     for name in ("validate", "plan", "apply", "observe", "render"):
         assert name in text
     assert "daz://guide/recipe" in text
@@ -88,7 +87,7 @@ def test_expert_profile_preserves_detailed_surface():
     assert DEFAULT_TOOLS < set(snapshot["tools"])
     assert "daz_set_property" in snapshot["tools"]
     assert "daz_execute" in snapshot["tools"]
-    assert len(snapshot["tools"]) == 162
+    assert len(snapshot["tools"]) == 161
 
 
 async def test_run_script_job_delegates_file_job(monkeypatch):

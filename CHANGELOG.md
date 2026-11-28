@@ -210,8 +210,12 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   `daz_list_macros` and `daz_replay_macro`. They never recorded anything:
   every macro was empty, and replay returned `success: true` without doing
   anything. Also `daz_suggest_next_action`, which only checked for a figure,
-  a light and a camera; `daz_validate_scene` checks more. `expert` now lists
-  162 tools.
+  a light and a camera; `daz_validate_scene` checks more.
+- **BREAKING:** `daz_submit_job`. It ran the same file job as
+  `daz_run_script_job`, which is now the only file-job tool in the compact
+  profile (nine tools). Use `daz_run_script_job(script_file, parameters,
+  report_file)`, or `daz_execute_file_async` in the expert profile. `expert`
+  now lists 161 tools.
 
 ### Fixed
 
