@@ -5,6 +5,7 @@ without creating circular imports with ``server.py``.
 """
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 from importlib.metadata import version as _package_version
 from typing import Any
@@ -13,6 +14,7 @@ import httpx
 from dazpy.aio import AsyncDazClient
 import dazpy.exceptions as daz_exc
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 
 from ._client import (
     DAZ_API_TOKEN,
@@ -56,6 +58,20 @@ ARGS_PRELUDE = "var args = getArguments()[0]; "
 def with_args_variable(script: str) -> str:
     """``script`` with an ``args`` variable bound to its arguments."""
     return ARGS_PRELUDE + script
+
+
+# The server's Idempotency-Key rule: 1-255 printable ASCII, no spaces.
+_IDEMPOTENCY_KEY = re.compile(r"^[!-~]{1,255}$")
+
+
+def check_idempotency_key(key: str | None) -> str | None:
+    """Return *key* (None stays None), or raise a ToolError if the server would reject it."""
+    if key is not None and not _IDEMPOTENCY_KEY.match(key):
+        raise ToolError(
+            "idempotency_key must be 1-255 printable ASCII characters with no spaces; "
+            f"got {key!r}"
+        )
+    return key
 
 
 async def _execute_raw(script: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -112,8 +128,10 @@ async def _execute_by_id_async(
     return {"request_id": request_id, "status": "queued"}
 
 
-async def _execute_render(params: dict[str, Any]) -> dict[str, Any]:
+async def _execute_render(params: dict[str, Any],
+                          idempotency_key: str | None = None) -> dict[str, Any]:
     """Submit a render through dazpy's typed protocol surface."""
+    check_idempotency_key(idempotency_key)
     try:
         return await get_async_daz_client().render_submit(
             params["output_path"],
@@ -122,16 +140,19 @@ async def _execute_render(params: dict[str, Any]) -> dict[str, Any]:
             camera=params.get("camera", ""),
             engine=params.get("engine", ""),
             iray_samples=params.get("iray_samples", 0),
+            idempotency_key=idempotency_key,
         )
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
 
 
-async def _execute_render_batch(body: dict[str, Any]) -> dict[str, Any]:
+async def _execute_render_batch(body: dict[str, Any],
+                                idempotency_key: str | None = None) -> dict[str, Any]:
     """Submit a render batch through dazpy's typed protocol surface."""
+    check_idempotency_key(idempotency_key)
     try:
         return await get_async_daz_client().render_batch_submit(
-            body["variants"], body.get("base")
+            body["variants"], body.get("base"), idempotency_key=idempotency_key
         )
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)

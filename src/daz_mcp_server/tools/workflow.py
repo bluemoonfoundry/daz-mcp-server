@@ -17,7 +17,7 @@ from .. import _compat
 from .._client import get_async_daz_client
 from .._errors import handle_dazpy_error
 from .._guides import guide_index, read_guide
-from .._mcp import _execute_raw, mcp, with_args_variable
+from .._mcp import _execute_raw, check_idempotency_key, mcp, with_args_variable
 from .render import (
     OBSERVE_WAIT_SECONDS,
     daz_cancel_request,
@@ -98,6 +98,7 @@ async def daz_run_script_job(
     script_file: str,
     parameters: dict[str, Any] | None = None,
     report_file: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Run a .dsa/.ds script file through the asynchronous job boundary.
 
@@ -106,12 +107,15 @@ async def daz_run_script_job(
     reads ``parameters`` through ``getArguments()[0]``. Pass a unique
     ``report_file`` (JSONL) so ``daz_observe_job`` can show structured
     progress, logs and an output manifest. Poll the returned request with
-    ``daz_observe_job``.
+    ``daz_observe_job``. Pass an ``idempotency_key`` (1-255 printable ASCII,
+    no spaces) to make a retry of a timed-out call return the original job
+    instead of queuing a second one.
     """
     suffix = Path(script_file).suffix.lower()
     if suffix not in {".ds", ".dsa"}:
         raise ToolError("A script job file must be a .dsa or .ds file")
-    return await daz_execute_file_async(script_file, parameters, report_file)
+    return await daz_execute_file_async(script_file, parameters, report_file,
+                                        idempotency_key=idempotency_key)
 
 
 @mcp.tool(tags=_DEFAULT_TAG)
@@ -172,6 +176,7 @@ async def daz_submit_script(
     script: str,
     parameters: dict[str, Any] | None = None,
     report_file: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Queue inline DazScript as a background job and return immediately.
 
@@ -183,13 +188,16 @@ async def daz_submit_script(
     returned request with ``daz_observe_job``. For short calls whose result you
     want back at once, use ``daz_execute``. A script that needs
     ``getScriptFileName()`` or relative ``include()`` must be saved first with
-    ``daz_write_script`` and run with ``daz_run_script_job``.
+    ``daz_write_script`` and run with ``daz_run_script_job``. An
+    ``idempotency_key`` (1-255 printable ASCII, no spaces) makes a retry with
+    the same script and parameters return the original job.
     """
     if not script.strip():
         raise ToolError("The script is empty")
     try:
         request_id = await get_async_daz_client().execute_async_submit(
-            with_args_variable(script), parameters, report_file=report_file
+            with_args_variable(script), parameters, report_file=report_file,
+            idempotency_key=check_idempotency_key(idempotency_key),
         )
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)

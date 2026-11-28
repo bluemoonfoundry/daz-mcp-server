@@ -17,6 +17,7 @@ from .._mcp import (
     _execution_payload,
     _execute_by_id,
     _execute_raw,
+    check_idempotency_key,
     with_args_variable,
 )
 from .._client import get_async_daz_client, get_scene
@@ -127,6 +128,7 @@ async def daz_execute_file_async(
     script_file: str,
     args: dict[str, Any] | None = None,
     report_file: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Submit a DazScript file as a background job and return immediately.
 
@@ -144,13 +146,18 @@ async def daz_execute_file_async(
             server truncates it on submission and exposes its structured
             progress, bounded log tail, and output manifest through the normal
             request status/result tools.
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         The queued job record: request_id, status, and submitted_at.
     """
     try:
         request_id = await get_async_daz_client().execute_file_async_submit(
-            script_file, args, report_file=report_file
+            script_file, args, report_file=report_file,
+            idempotency_key=check_idempotency_key(idempotency_key),
         )
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)

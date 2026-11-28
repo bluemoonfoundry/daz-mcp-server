@@ -93,7 +93,7 @@ def test_expert_profile_preserves_detailed_surface():
 async def test_run_script_job_delegates_file_job(monkeypatch):
     calls = []
 
-    async def submit(script_file, args, report_file):
+    async def submit(script_file, args, report_file, idempotency_key=None):
         calls.append((script_file, args, report_file))
         return {"request_id": "job-1", "status": "queued"}
 
@@ -116,7 +116,7 @@ async def test_run_script_job_delegates_file_job(monkeypatch):
 async def test_run_script_job_takes_script_file_keyword(monkeypatch):
     calls = []
 
-    async def submit(script_file, args, report_file):
+    async def submit(script_file, args, report_file, idempotency_key=None):
         calls.append((script_file, args, report_file))
         return {"request_id": "job-2", "status": "queued"}
 
@@ -242,7 +242,8 @@ class _FakeAsyncClient:
     def __init__(self):
         self.submitted = []
 
-    async def execute_async_submit(self, script, args=None, *, report_file=None):
+    async def execute_async_submit(self, script, args=None, *, report_file=None,
+                                   idempotency_key=None):
         self.submitted.append((script, args, report_file))
         return "job-9"
 

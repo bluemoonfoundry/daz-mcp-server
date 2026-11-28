@@ -434,6 +434,51 @@ async def test_daz_render_async_connect_error(mock_daz):
         await daz_render_async("C:/out.png")
 
 
+async def test_async_submissions_send_the_idempotency_key(mock_daz):
+    seen = []
+
+    def capture(request):
+        seen.append((request.url.path, request.headers.get("Idempotency-Key")))
+        return _async_submitted("rnd-1")
+
+    mock_daz.post("/render").mock(side_effect=capture)
+    mock_daz.post("/render/batch").mock(side_effect=lambda r: (
+        capture(r), httpx.Response(200, json={"request_ids": ["rnd-1"], "total": 1}))[1])
+    mock_daz.post("/execute/async").mock(side_effect=capture)
+    await daz_render_async("C:/out.png", idempotency_key="retry-1")
+    await daz_render_batch([{"output_path": "C:/a.png"}], idempotency_key="retry-2")
+    await daz_execute_file_async("C:/s.dsa", idempotency_key="retry-3")
+    assert seen == [("/render", "retry-1"), ("/render/batch", "retry-2"),
+                    ("/execute/async", "retry-3")]
+
+
+async def test_async_submission_without_key_sends_no_header(mock_daz):
+    seen = []
+    mock_daz.post("/render").mock(side_effect=lambda r: (
+        seen.append(r.headers.get("Idempotency-Key")), _async_submitted("rnd-2"))[1])
+    await daz_render_async("C:/out.png")
+    assert seen == [None]
+
+
+@pytest.mark.parametrize("key", ["", "has space", "x" * 256, "café"])
+async def test_invalid_idempotency_key_is_rejected_before_submitting(mock_daz, key):
+    route = mock_daz.post("/render").mock(return_value=_async_submitted("rnd-3"))
+    with pytest.raises(ToolError, match="idempotency_key"):
+        await daz_render_async("C:/out.png", idempotency_key=key)
+    assert not route.called
+
+
+@pytest.mark.parametrize("status, code, expected", [
+    (409, "IDEMPOTENCY_KEY_IN_FLIGHT", "still being processed"),
+    (422, "IDEMPOTENCY_KEY_REUSED", "already used with different arguments"),
+])
+async def test_idempotency_conflicts_become_clear_tool_errors(mock_daz, status, code, expected):
+    mock_daz.post("/render").mock(return_value=httpx.Response(
+        status, json={"success": False, "error_code": code, "error": "x", "retryable": False}))
+    with pytest.raises(ToolError, match=expected):
+        await daz_render_async("C:/out.png", idempotency_key="k1")
+
+
 # ---------------------------------------------------------------------------
 # daz_render_with_camera_async — now uses POST /render with camera param
 # ---------------------------------------------------------------------------

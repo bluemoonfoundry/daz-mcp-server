@@ -27,6 +27,15 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   (`daz://recipe/schema/1` still serves v1). `find` uses the content browser
   when `DAZ_BROWSER_URL` is set and reachable, otherwise Studio's search.
 
+- Optional `idempotency_key` on the job and render submission tools
+  (`daz_run_script_job`, `daz_submit_script`, `daz_execute_file_async`,
+  `daz_render_async`, `daz_render_with_camera_async`,
+  `daz_batch_render_cameras_async`, `daz_render_batch`,
+  `daz_render_animation_async`). MCP clients retry tool calls that time out;
+  resubmitting with the same key and arguments returns the original request
+  instead of queuing a second render or job. A key still being processed or
+  reused with different arguments gives a clear error.
+
 ### Changed
 
 - `daz_set_emotion`, `daz_set_body_language` and `daz_direct_gaze` are built

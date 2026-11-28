@@ -47,6 +47,18 @@ def handle_dazpy_error(exc: Exception) -> None:
     if isinstance(exc, (daz_exc.ScriptRuntimeError, daz_exc.ScriptSyntaxError)):
         raise ToolError(exc.diagnostic) from exc
     if isinstance(exc, daz_exc.ServerResponseError):
+        if exc.error_code == "IDEMPOTENCY_KEY_IN_FLIGHT":
+            raise ToolError(
+                "A submission with this idempotency_key is still being processed. "
+                "Retry in a few seconds with the same key and arguments to get its "
+                "request_id."
+            ) from exc
+        if exc.error_code == "IDEMPOTENCY_KEY_REUSED":
+            raise ToolError(
+                "This idempotency_key was already used with different arguments. "
+                "Use a new key for a different job, or resend the original arguments "
+                "to get the original request_id."
+            ) from exc
         note = incompatible_note() if exc.status_code == 404 else None
         raise ToolError(f"{exc}\n{note}" if note else str(exc)) from exc
     raise exc

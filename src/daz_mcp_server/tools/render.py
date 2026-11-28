@@ -14,7 +14,7 @@ from fastmcp.server.dependencies import get_context
 
 from dazpy import DazRenderSettings
 
-from .._mcp import mcp, _execute_render, _execute_render_batch
+from .._mcp import mcp, _execute_render, _execute_render_batch, check_idempotency_key
 from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
 
@@ -132,7 +132,8 @@ def _stored_output_path() -> str:
 
 
 async def _submit_animation(output_dir: str, start_frame: int | None, end_frame: int | None,
-                            filename_pattern: str, camera: str | None) -> dict[str, Any]:
+                            filename_pattern: str, camera: str | None,
+                            idempotency_key: str | None = None) -> dict[str, Any]:
     """Submit an animation render (POST /render/animation) for frames start..end.
 
     Missing frames default to the scene's animation range, in frames (the
@@ -146,9 +147,11 @@ async def _submit_animation(output_dir: str, start_frame: int | None, end_frame:
     if end_frame < start_frame:
         raise ToolError(f"end_frame ({end_frame}) is before start_frame ({start_frame})")
     pattern = os.path.join(output_dir, f"{filename_pattern}_{{frame}}.png")
+    check_idempotency_key(idempotency_key)
     try:
         sub = await get_async_daz_client().render_animation_submit(
-            pattern, start_frame, end_frame, frame_padding=4, camera=camera or "")
+            pattern, start_frame, end_frame, frame_padding=4, camera=camera or "",
+            idempotency_key=idempotency_key)
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
     return {**sub, "pattern": pattern, "frames": {"start": start_frame, "end": end_frame}}
@@ -464,6 +467,7 @@ async def daz_render_async(
     camera: str | None = None,
     engine: str | None = None,
     iray_samples: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Start a native render asynchronously and return immediately.
 
@@ -483,6 +487,10 @@ async def daz_render_async(
         camera: Camera label to render from (default: active render camera).
         engine: Render engine — "iray", "3delight", or "filament".
         iray_samples: Iray max samples (overrides current quality settings).
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         {"request_id": "rnd-XXXXXXXX", "status": "queued", "submitted_at": "..."}
@@ -498,7 +506,7 @@ async def daz_render_async(
         params["engine"] = engine
     if iray_samples is not None:
         params["iray_samples"] = iray_samples
-    return await _execute_render(params)
+    return await _execute_render(params, idempotency_key)
 
 
 @mcp.tool()
@@ -509,6 +517,7 @@ async def daz_render_with_camera_async(
     height: int | None = None,
     engine: str | None = None,
     iray_samples: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Start a camera-specific render asynchronously — returns immediately with a request_id.
 
@@ -522,6 +531,10 @@ async def daz_render_with_camera_async(
         height: Render height in pixels (must pair with width).
         engine: Render engine — "iray", "3delight", or "filament".
         iray_samples: Iray max samples override.
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         {"request_id": "rnd-XXXXXXXX", "status": "queued", "submitted_at": "..."}
@@ -535,7 +548,7 @@ async def daz_render_with_camera_async(
         params["engine"] = engine
     if iray_samples is not None:
         params["iray_samples"] = iray_samples
-    return await _execute_render(params)
+    return await _execute_render(params, idempotency_key)
 
 
 @mcp.tool()
@@ -545,6 +558,7 @@ async def daz_batch_render_cameras_async(
     base_filename: str = "render",
     engine: str | None = None,
     iray_samples: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Queue renders from multiple cameras as a validated batch.
 
@@ -557,6 +571,10 @@ async def daz_batch_render_cameras_async(
         base_filename: Filename prefix. Output is <base_filename>_<camera>.png.
         engine: Render engine for all variants — "iray", "3delight", or "filament".
         iray_samples: Iray max samples override for all variants.
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         {
@@ -587,7 +605,7 @@ async def daz_batch_render_cameras_async(
     if base:
         body["base"] = base
 
-    data = await _execute_render_batch(body)
+    data = await _execute_render_batch(body, idempotency_key)
     return {
         "request_ids": data.get("request_ids", []),
         "total": data.get("total", len(cameras)),
@@ -599,6 +617,7 @@ async def daz_batch_render_cameras_async(
 async def daz_render_batch(
     variants: list[dict[str, Any]],
     base: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Submit a batch of render variants — validated and queued atomically.
 
@@ -612,6 +631,10 @@ async def daz_render_batch(
                   ``iray_samples``, ``figure``/``figures``, ``morphs``.
         base: Default settings shared by all variants. Same keys as variants. Overridden
               by any key present in the variant itself.
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         {
@@ -632,7 +655,7 @@ async def daz_render_batch(
     body: dict[str, Any] = {"variants": variants}
     if base is not None:
         body["base"] = base
-    return await _execute_render_batch(body)
+    return await _execute_render_batch(body, idempotency_key)
 
 
 @mcp.tool()
@@ -642,6 +665,7 @@ async def daz_render_animation_async(
     end_frame: int | None = None,
     filename_pattern: str = "frame",
     camera: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Start an animation render asynchronously — returns immediately with a request_id.
 
@@ -655,11 +679,16 @@ async def daz_render_animation_async(
         end_frame: Last frame (default: animation range end).
         filename_pattern: Filename prefix (default: "frame"). Frame number appended.
         camera: Optional camera label (default: current render camera).
+        idempotency_key: Optional key you choose (1-255 printable ASCII, no
+            spaces). Resubmitting with the same key and the same arguments
+            returns the original request instead of queuing a duplicate;
+            reuse it when retrying a call that timed out.
 
     Returns:
         {"request_id": "script-XXXXXXXX", "status": "queued", "submitted_at": "..."}
     """
-    return await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera)
+    return await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera,
+                                   idempotency_key)
 
 
 # ---------------------------------------------------------------------------
