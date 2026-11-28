@@ -163,7 +163,8 @@ async def _submit_animation(output_dir: str, start_frame: int | None, end_frame:
     return {**sub, "pattern": pattern, "frames": {"start": start_frame, "end": end_frame}}
 
 
-async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
+async def _render_and_wait(params: dict[str, Any],
+                           idempotency_key: str | None = None) -> dict[str, Any]:
     """Submit a render through dazpy and wait for it; returns request_id and result.
 
     With a camera, the viewport is switched back to its previous camera
@@ -184,7 +185,7 @@ async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
                             f"Scene cameras: {', '.join(sorted(known)) or 'none'}")
     still_running = False
     try:
-        sub = await _execute_render(params)
+        sub = await _execute_render(params, idempotency_key)
         result = await daz_wait_for_request(sub["request_id"], poll_interval_seconds=2.0)
     except StillRunningError:
         still_running = True  # the scene stays locked until the render ends
@@ -202,23 +203,50 @@ async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(annotations=CREATE)
 async def daz_render(
     output_path: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    camera: str | None = None,
+    engine: str | None = None,
+    iray_samples: int | None = None,
+    wait: bool = True,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Trigger a render in DAZ Studio using the current render settings.
+    """Render the scene to an image file.
 
-    Render dimensions, format, and other options are whatever is currently
-    configured in DAZ Studio's Render Settings panel.
+    Unset options use DAZ Studio's current Render Settings. With ``wait=True``
+    (default) waits for the render (up to DAZ_MCP_SYNC_WAIT_SECONDS, default
+    300 s; a render still running then returns an error naming its request id)
+    and restores the viewport camera. With ``wait=False`` returns at once with
+    ``request_id`` (prefix ``rnd-``): poll with daz_get_request_status /
+    daz_get_request_result, stop with daz_cancel_request, and don't change the
+    scene until it finishes.
 
     Args:
-        output_path: Absolute path for the output image
-                     (e.g. "C:/renders/scene.png"). Required unless
-                     daz_set_render_output already set a file path — otherwise
-                     Studio opens a filename dialog instead of rendering.
+        output_path: Absolute path for the image (e.g. "C:/renders/scene.png").
+            Required unless daz_set_render_output set one; otherwise Studio
+            opens a filename dialog.
+        width: Width in pixels; pair with height.
+        height: Height in pixels; pair with width.
+        camera: Camera label to render from (default: active render camera).
+        engine: "iray", "3delight" or "filament".
+        iray_samples: Iray max samples.
+        wait: Wait for the render (default) or return its request id at once.
+        idempotency_key: Optional key (1-255 printable ASCII, no spaces): a
+            retry with the same key and arguments returns the original request.
 
     Returns:
-      - success: true when the render was launched without error
+        wait=True: ``{success, outputPath, request_id, result}``.
+        wait=False: ``{request_id, status, submitted_at}``.
     """
     path = output_path or await run_tool(_stored_output_path)
-    done = await _render_and_wait({"output_path": path})
+    params: dict[str, Any] = {"output_path": path}
+    for key, value in (("width", width), ("height", height), ("camera", camera),
+                       ("engine", engine), ("iray_samples", iray_samples)):
+        if value is not None:
+            params[key] = value
+    if not wait:
+        return await _execute_render(params, idempotency_key)
+    done = await _render_and_wait(params, idempotency_key)
     return {"success": True, "outputPath": path, **done}
 
 
@@ -227,32 +255,37 @@ async def daz_render(
 async def daz_render_with_camera(
     camera_label: str,
     output_path: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    engine: str | None = None,
+    iray_samples: int | None = None,
+    wait: bool = True,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Render from specific camera without changing active viewport camera.
+    """Render from a specific camera; the viewport camera is left unchanged.
 
-    Renders the scene from the specified camera's viewpoint. The viewport camera
-    remains unchanged, making this ideal for multi-camera renders without
-    disrupting the user's viewport.
+    Same as daz_render with ``camera`` required. ``wait=False`` returns the
+    request id at once (see daz_render).
 
     Args:
         camera_label: Display label of the camera to render from.
-        output_path: Optional output file path. If not specified, renders to viewport.
+        output_path: Absolute image path (default: the Render Settings path).
+        width: Width in pixels; pair with height.
+        height: Height in pixels; pair with width.
+        engine: "iray", "3delight" or "filament".
+        iray_samples: Iray max samples.
+        wait: Wait for the render (default) or return its request id at once.
+        idempotency_key: Optional retry key (see daz_render).
 
     Returns:
-      - success: true on success
-      - camera: camera label used for render
-      - outputPath: output file path (or null if rendered to viewport)
-
-    Note:
-        - Viewport camera remains unchanged after render
-        - Previous render camera is restored automatically
-        - Use for multi-camera batch renders
-        - Combine with daz_orbit_camera_around() to set up camera first
+        wait=True: ``{success, camera, renderedFromCamera, outputPath,
+        request_id, result}``. wait=False: ``{request_id, status, submitted_at}``.
     """
-    path = output_path or await run_tool(_stored_output_path)
-    done = await _render_and_wait({"output_path": path, "camera": camera_label})
-    return {"success": True, "camera": camera_label, "renderedFromCamera": camera_label,
-            "outputPath": path, **done}
+    out = await daz_render(output_path, width, height, camera_label, engine, iray_samples,
+                           wait, idempotency_key)
+    if not wait:
+        return out
+    return {"success": True, "camera": camera_label, "renderedFromCamera": camera_label, **out}
 
 
 
@@ -318,28 +351,51 @@ async def daz_batch_render_cameras(
     cameras: list[str],
     output_dir: str,
     base_filename: str = "render",
+    engine: str | None = None,
+    iray_samples: int | None = None,
+    wait: bool = True,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Render from multiple cameras in sequence.
+    """Render the scene from several cameras, one image each.
 
-    Renders the same scene from multiple camera angles in a single operation.
-    Each camera generates a separate output file with the camera name appended.
+    Files are ``<output_dir>/<base_filename>_<camera>.png``, with
+    non-alphanumeric characters in the camera label replaced by ``_``.
+    ``wait=True`` (default) renders one camera after another, skipping
+    cameras that don't exist, and restores the viewport camera. ``wait=False``
+    queues them as one validated batch (any unknown camera rejects the whole
+    batch) and returns the request ids at once.
 
     Args:
-        cameras: List of camera labels to render from.
-        output_dir: Output directory for rendered images.
-        base_filename: Base filename (default: "render"). Camera name is appended automatically.
+        cameras: Camera display labels.
+        output_dir: Directory for the images.
+        base_filename: Filename prefix (default "render").
+        engine: "iray", "3delight" or "filament", for every render.
+        iray_samples: Iray max samples, for every render.
+        wait: Wait for the renders (default) or queue them and return.
+        idempotency_key: Optional retry key, used with ``wait=False``.
 
     Returns:
-      - success: true on success
-      - rendered: Array of {camera, outputPath} objects
-      - total: Total number of cameras attempted
-
-    Note:
-        - Camera names in filenames have non-alphanumeric chars replaced with underscores
-        - All renders use current scene state (same lighting, poses, etc.)
-        - Previous render camera is restored after batch completes
-        - Cameras that don't exist are skipped
+        wait=True: ``{success, rendered: [{camera, outputPath}], total}``.
+        wait=False: ``{request_ids, total, cameras}``.
     """
+    def _path(cam: str) -> str:
+        return os.path.join(output_dir,
+                            f"{base_filename}_{re.sub(r'[^a-zA-Z0-9]', '_', cam)}.png")
+
+    base: dict[str, Any] = {}
+    if engine is not None:
+        base["engine"] = engine
+    if iray_samples is not None:
+        base["iray_samples"] = iray_samples
+    if not wait:
+        body: dict[str, Any] = {
+            "variants": [{"output_path": _path(cam), "camera": cam} for cam in cameras]}
+        if base:
+            body["base"] = base
+        data = await _execute_render_batch(body, idempotency_key)
+        return {"request_ids": data.get("request_ids", []),
+                "total": data.get("total", len(cameras)), "cameras": cameras}
+
     def _known() -> set[str]:
         return {c.label for c in get_scene().camera_info()}
 
@@ -348,9 +404,8 @@ async def daz_batch_render_cameras(
     for cam in cameras:
         if cam not in known:
             continue  # unknown cameras are skipped, as before
-        path = os.path.join(output_dir, f"{base_filename}_{re.sub(r'[^a-zA-Z0-9]', '_', cam)}.png")
-        await _render_and_wait({"output_path": path, "camera": cam})
-        rendered.append({"camera": cam, "renderedFromCamera": cam, "outputPath": path})
+        await _render_and_wait({"output_path": _path(cam), "camera": cam, **base})
+        rendered.append({"camera": cam, "renderedFromCamera": cam, "outputPath": _path(cam)})
     return {"success": True, "rendered": rendered, "total": len(cameras)}
 
 
@@ -362,34 +417,34 @@ async def daz_render_animation(
     end_frame: int | None = None,
     filename_pattern: str = "frame",
     camera: str | None = None,
+    wait: bool = True,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Render animation frame range as image sequence.
+    """Render a frame range as an image sequence.
 
-    Renders each frame of an animation to separate image files. Automatically
-    advances through frames and generates zero-padded filenames for proper
-    sorting. This is the recommended way to export animations.
+    Files are ``<output_dir>/<filename_pattern>_0000.png`` and so on (4-digit
+    frame numbers; ffmpeg: ``-i frame_%04d.png``). ``wait=True`` (default)
+    waits with progress up to DAZ_MCP_SYNC_WAIT_SECONDS; long animations
+    should use ``wait=False``, which returns the request id at once (monitor
+    with daz_get_request_status).
 
     Args:
-        output_dir: Output directory for rendered frames.
-        start_frame: First frame to render (default: animation range start).
-        end_frame: Last frame to render (default: animation range end).
-        filename_pattern: Filename pattern (default: "frame"). Frame number is appended.
-        camera: Optional camera label to render from (default: current render camera).
+        output_dir: Directory for the frames.
+        start_frame: First frame (default: animation range start).
+        end_frame: Last frame (default: animation range end).
+        filename_pattern: Filename prefix (default "frame").
+        camera: Camera label (default: current render camera).
+        wait: Wait for the render (default) or return its request id at once.
+        idempotency_key: Optional retry key (see daz_render).
 
     Returns:
-      - success: true on success
-      - rendered: Array of {frame, outputPath} objects
-      - total: Total number of frames rendered
-      - frames: {start, end} frame range rendered
-
-    Note:
-        - Frame numbers are zero-padded to 4 digits (0000, 0001, etc.)
-        - Current timeline frame is restored after render completes
-        - If camera is specified, render camera is restored after completion
-        - Use daz_get_animation_info() to get default frame range
-        - Convert to video: ffmpeg -framerate 30 -i frame_%04d.png output.mp4
+        wait=True: ``{success, rendered: [{frame, outputPath}], total, frames,
+        request_id, result}``. wait=False: ``{request_id, status, pattern, frames}``.
     """
-    sub = await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera)
+    sub = await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera,
+                                  idempotency_key)
+    if not wait:
+        return sub
     result = await daz_wait_for_request(sub["request_id"], poll_interval_seconds=2.0)
     rendered = [{"frame": f, "outputPath": sub["pattern"].replace("{frame}", f"{f:04d}")}
                 for f in range(sub["frames"]["start"], sub["frames"]["end"] + 1)]
@@ -480,44 +535,9 @@ async def daz_render_async(
     iray_samples: int | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Start a native render asynchronously and return immediately.
-
-    Supports native render parameters and cancellation via daz_cancel_request().
-    Render request IDs have the prefix "rnd-" so the protocol client selects
-    the correct cancellation operation automatically.
-
-    Use daz_get_request_status() to poll and daz_get_request_result() for the result.
-
-    IMPORTANT: The scene is locked while the render runs. Do not modify the
-    scene until the request status is "completed", "failed", or "cancelled".
-
-    Args:
-        output_path: Absolute file path for the rendered image (required).
-        width: Render width in pixels. Must be paired with height.
-        height: Render height in pixels. Must be paired with width.
-        camera: Camera label to render from (default: active render camera).
-        engine: Render engine — "iray", "3delight", or "filament".
-        iray_samples: Iray max samples (overrides current quality settings).
-        idempotency_key: Optional key you choose (1-255 printable ASCII, no
-            spaces). Resubmitting with the same key and the same arguments
-            returns the original request instead of queuing a duplicate;
-            reuse it when retrying a call that timed out.
-
-    Returns:
-        {"request_id": "rnd-XXXXXXXX", "status": "queued", "submitted_at": "..."}
-    """
-    params: dict[str, Any] = {"output_path": output_path}
-    if width is not None:
-        params["width"] = width
-    if height is not None:
-        params["height"] = height
-    if camera is not None:
-        params["camera"] = camera
-    if engine is not None:
-        params["engine"] = engine
-    if iray_samples is not None:
-        params["iray_samples"] = iray_samples
-    return await _execute_render(params, idempotency_key)
+    """Deprecated, removed in 0.12.0: use daz_render(..., wait=False)."""
+    return await daz_render(output_path, width, height, camera, engine, iray_samples,
+                            False, idempotency_key)
 
 
 @mcp.tool(annotations=CREATE)
@@ -530,36 +550,9 @@ async def daz_render_with_camera_async(
     iray_samples: int | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Start a camera-specific render asynchronously — returns immediately with a request_id.
-
-    Convenience wrapper over daz_render_async that pins the camera. Renders from
-    the specified camera without changing the active viewport camera.
-
-    Args:
-        camera_label: Display label of the camera to render from.
-        output_path: Absolute file path for the rendered image.
-        width: Render width in pixels (must pair with height).
-        height: Render height in pixels (must pair with width).
-        engine: Render engine — "iray", "3delight", or "filament".
-        iray_samples: Iray max samples override.
-        idempotency_key: Optional key you choose (1-255 printable ASCII, no
-            spaces). Resubmitting with the same key and the same arguments
-            returns the original request instead of queuing a duplicate;
-            reuse it when retrying a call that timed out.
-
-    Returns:
-        {"request_id": "rnd-XXXXXXXX", "status": "queued", "submitted_at": "..."}
-    """
-    params: dict[str, Any] = {"output_path": output_path, "camera": camera_label}
-    if width is not None:
-        params["width"] = width
-    if height is not None:
-        params["height"] = height
-    if engine is not None:
-        params["engine"] = engine
-    if iray_samples is not None:
-        params["iray_samples"] = iray_samples
-    return await _execute_render(params, idempotency_key)
+    """Deprecated, removed in 0.12.0: use daz_render_with_camera(..., wait=False)."""
+    return await daz_render_with_camera(camera_label, output_path, width, height, engine,
+                                        iray_samples, False, idempotency_key)
 
 
 @mcp.tool(annotations=CREATE)
@@ -571,49 +564,9 @@ async def daz_batch_render_cameras_async(
     iray_samples: int | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Queue renders from multiple cameras as a validated batch.
-
-    The server validates ALL cameras before enqueuing any render.
-    This is all-or-nothing: if any camera name is invalid the entire batch is rejected.
-
-    Args:
-        cameras: List of camera display labels.
-        output_dir: Directory where rendered images are saved.
-        base_filename: Filename prefix. Output is <base_filename>_<camera>.png.
-        engine: Render engine for all variants — "iray", "3delight", or "filament".
-        iray_samples: Iray max samples override for all variants.
-        idempotency_key: Optional key you choose (1-255 printable ASCII, no
-            spaces). Resubmitting with the same key and the same arguments
-            returns the original request instead of queuing a duplicate;
-            reuse it when retrying a call that timed out.
-
-    Returns:
-        {
-            "request_ids": ["rnd-XXXXXXXX", ...],
-            "total": 3,
-            "cameras": ["Cam_0", "Cam_45", "Cam_90"]
-        }
-    """
-    base: dict[str, Any] = {}
-    if engine is not None:
-        base["engine"] = engine
-    if iray_samples is not None:
-        base["iray_samples"] = iray_samples
-
-    variants = [
-        {"output_path": os.path.join(output_dir, f"{base_filename}_{cam}.png"), "camera": cam}
-        for cam in cameras
-    ]
-    body: dict[str, Any] = {"variants": variants}
-    if base:
-        body["base"] = base
-
-    data = await _execute_render_batch(body, idempotency_key)
-    return {
-        "request_ids": data.get("request_ids", []),
-        "total": data.get("total", len(cameras)),
-        "cameras": cameras,
-    }
+    """Deprecated, removed in 0.12.0: use daz_batch_render_cameras(..., wait=False)."""
+    return await daz_batch_render_cameras(cameras, output_dir, base_filename, engine,
+                                          iray_samples, False, idempotency_key)
 
 
 @mcp.tool(annotations=CREATE)
@@ -660,28 +613,9 @@ async def daz_render_animation_async(
     camera: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Start an animation render asynchronously — returns immediately with a request_id.
-
-    Queues a full animation render (all frames as an image sequence). This can
-    take hours; use daz_get_request_status() to monitor progress and
-    daz_get_request_result() to confirm completion.
-
-    Args:
-        output_dir: Directory where frame images are saved.
-        start_frame: First frame (default: animation range start).
-        end_frame: Last frame (default: animation range end).
-        filename_pattern: Filename prefix (default: "frame"). Frame number appended.
-        camera: Optional camera label (default: current render camera).
-        idempotency_key: Optional key you choose (1-255 printable ASCII, no
-            spaces). Resubmitting with the same key and the same arguments
-            returns the original request instead of queuing a duplicate;
-            reuse it when retrying a call that timed out.
-
-    Returns:
-        {"request_id": "script-XXXXXXXX", "status": "queued", "submitted_at": "..."}
-    """
-    return await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera,
-                                   idempotency_key)
+    """Deprecated, removed in 0.12.0: use daz_render_animation(..., wait=False)."""
+    return await daz_render_animation(output_dir, start_frame, end_frame, filename_pattern,
+                                      camera, False, idempotency_key)
 
 
 # ---------------------------------------------------------------------------

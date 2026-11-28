@@ -27,8 +27,8 @@
 - **History:** `CHANGELOG.md` records what each release added; `docs/archive/` holds the original phased plan.
 
 ## Render API (DazScriptServer native endpoints)
-`daz_render_async`, `daz_render_with_camera_async`, `daz_batch_render_cameras_async` use
-`POST /render` and `POST /render/batch` directly (not the script registry). Render IDs have
+`daz_render`, `daz_render_with_camera` and `daz_batch_render_cameras` (`wait=False` returns at once; the
+`*_async` names are deprecated aliases until 0.12.0) use `POST /render` and `POST /render/batch` directly (not the script registry). Render IDs have
 prefix `rnd-`; `daz_cancel_request` routes these to `POST /render/:id/cancel` automatically.
 `daz_render_batch` — new: submit up to 100 variants with per-variant morph overrides.
 

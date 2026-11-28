@@ -1260,3 +1260,90 @@ async def test_daz_wait_for_scene_event_filter_param_derived_from_categories(moc
     assert "render" in filter_val
     assert "scene" in filter_val
     assert "render.finished" not in filter_val
+
+
+# ---------------------------------------------------------------------------
+# Merged sync/async tools and their deprecated aliases (a4m.25)
+# ---------------------------------------------------------------------------
+
+async def test_daz_render_wait_false_submits_and_returns(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen["body"] = _json.loads(request.content)
+        seen["key"] = request.headers.get("Idempotency-Key")
+        return _async_submitted("rnd-nowait")
+
+    mock_daz.post("/render").mock(side_effect=capture)
+    status = mock_daz.get("/requests/rnd-nowait/status")
+    out = await daz_render("C:/o.png", width=640, height=480, engine="iray",
+                           wait=False, idempotency_key="k-1")
+    assert out["request_id"] == "rnd-nowait" and out["status"] == "queued"
+    assert seen["body"]["width"] == 640 and seen["body"]["engine"] == "iray"
+    assert seen["key"] == "k-1"
+    assert not status.called  # did not wait
+
+
+async def test_daz_render_wait_true_passes_options_and_key(mock_daz):
+    import json as _json
+    seen = {}
+    route = _mock_render_done(mock_daz)
+    route.mock(side_effect=lambda request: (seen.update(
+        body=_json.loads(request.content), key=request.headers.get("Idempotency-Key"))
+        or _async_submitted("rnd-1")))
+    out = await daz_render("C:/o.png", iray_samples=50, idempotency_key="k-2")
+    assert out["success"] is True and out["request_id"] == "rnd-1"
+    assert seen["body"]["iray_samples"] == 50 and seen["key"] == "k-2"
+
+
+async def test_daz_batch_render_cameras_wait_false_sanitizes_filenames(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen.update(_json.loads(request.content))
+        return httpx.Response(202, json={"request_ids": ["rnd-0"], "total": 1})
+
+    mock_daz.post("/render/batch").mock(side_effect=capture)
+    from daz_mcp_server.tools.render import daz_batch_render_cameras
+    out = await daz_batch_render_cameras(["Cam: Wide"], "/r", "shot", wait=False)
+    assert out == {"request_ids": ["rnd-0"], "total": 1, "cameras": ["Cam: Wide"]}
+    assert seen["variants"][0]["output_path"].endswith("shot_Cam__Wide.png")
+
+
+async def test_daz_execute_script_file(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen.update(_json.loads(request.content))
+        return _ok("from file")
+
+    mock_daz.post("/execute").mock(side_effect=capture)
+    out = await daz_execute(script_file="C:/s/x.dsa", args={"a": 1})
+    assert out["result"] == "from file"
+    assert seen["scriptFile"] == "C:/s/x.dsa" and "script" not in seen
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"script": "1", "script_file": "C:/x.dsa"}])
+async def test_daz_execute_needs_exactly_one_source(mock_daz, kwargs):
+    with pytest.raises(ToolError, match="exactly one of script or script_file"):
+        await daz_execute(**kwargs)
+
+
+async def test_deprecated_aliases_name_their_replacement():
+    from daz_mcp_server._mcp import mcp
+    tools = {t.name: t for t in await mcp.list_tools(run_middleware=False)}
+    expected = {
+        "daz_render_async": "daz_render(..., wait=False)",
+        "daz_render_with_camera_async": "daz_render_with_camera(..., wait=False)",
+        "daz_batch_render_cameras_async": "daz_batch_render_cameras(..., wait=False)",
+        "daz_render_animation_async": "daz_render_animation(..., wait=False)",
+        "daz_execute_file": "daz_execute(script_file=...)",
+        "daz_execute_file_async": "daz_run_script_job",
+    }
+    for name, replacement in expected.items():
+        desc = tools[name].description
+        assert desc.startswith("Deprecated, removed in 0.12.0"), name
+        assert replacement in desc, name

@@ -106,8 +106,9 @@ If you place a camera by hand, focal distance is the full 3D distance from camer
 
 ## Rendering
 
-**Render from a specific camera** with `daz_render_async(camera=...)` or `daz_render_with_camera_async`
-(the same render path with the camera pinned); the active viewport camera is not changed.
+**Render from a specific camera** with `daz_render(camera=...)` or `daz_render_with_camera`
+(the same render path with the camera pinned; `wait=False` returns the request id at once);
+the active viewport camera is not changed.
 
 **DOF is sensitive at short camera distances.**
 - At ~90cm subject distance, even small focal distance errors throw the face out of focus

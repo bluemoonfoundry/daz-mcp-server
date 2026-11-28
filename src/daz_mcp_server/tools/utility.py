@@ -61,10 +61,16 @@ async def daz_status() -> dict[str, Any]:
 
 @mcp.tool(tags={"desktop"}, annotations=DESTRUCTIVE)
 async def daz_execute(
-    script: str,
+    script: str | None = None,
     args: dict[str, Any] | None = None,
+    script_file: str | None = None,
 ) -> dict[str, Any]:
-    """Execute inline DazScript code in DAZ Studio.
+    """Execute DazScript in DAZ Studio and return its result.
+
+    Pass inline ``script`` or a ``script_file`` on the DAZ Studio machine
+    (``getScriptFileName()`` and relative ``include()`` work for files). For
+    long work run it as a job instead: daz_submit_script (inline) or
+    daz_run_script_job (file).
 
     Scripts run in the DAZ Studio JavaScript environment. Global objects:
     Scene (DzScene), App (DzApp), MainWindow.
@@ -93,30 +99,17 @@ async def daz_execute(
 
     Args:
         script: DazScript (JavaScript) source code to execute.
-        args: Optional JSON object, available in the script as the ``args``
-            variable (and as ``getArguments()[0]``).
+        args: Optional JSON object: the ``args`` variable in an inline script,
+            ``getArguments()[0]`` in both.
+        script_file: Absolute path to a .dsa/.ds file to run instead of ``script``.
 
     Returns:
         Object with keys: success, result, output (list of print() lines), error.
     """
-    return await _execute_raw(with_args_variable(script), args)
-
-
-@mcp.tool(annotations=DESTRUCTIVE)
-async def daz_execute_file(
-    script_file: str,
-    args: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Execute a DazScript file on disk inside DAZ Studio.
-
-    Args:
-        script_file: Absolute path to the .dsa/.ds script file on the DAZ Studio machine.
-        args: Optional JSON-serialisable object, read inside the file with
-            ``getArguments()[0]`` (a file has no ``args`` variable).
-
-    Returns:
-        Object with keys: success, result, output (list of print() lines), error.
-    """
+    if (script is None) == (script_file is None):
+        raise ToolError("Pass exactly one of script or script_file")
+    if script is not None:
+        return await _execute_raw(with_args_variable(script), args)
     try:
         result = await get_async_daz_client().execute_file(script_file, args)
     except daz_exc.DazError as exc:
@@ -125,35 +118,26 @@ async def daz_execute_file(
 
 
 @mcp.tool(annotations=DESTRUCTIVE)
-async def daz_execute_file_async(
+async def daz_execute_file(
+    script_file: str,
+    args: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Deprecated, removed in 0.12.0: use daz_execute(script_file=...)."""
+    return await daz_execute(args=args, script_file=script_file)
+
+
+async def submit_file_job(
     script_file: str,
     args: dict[str, Any] | None = None,
     report_file: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a DazScript file as a background job and return immediately.
+    """Queue a DazScript file as a background job; returns its request id.
 
-    Use this for long-running file-backed work such as pose sweeps, simulations,
-    exports, and batch renders. DAZ Studio loads the file when the queued job
-    starts, so ``getScriptFileName()`` and relative ``include()`` calls keep
-    working. Poll with ``daz_get_request_status``, fetch the final response with
-    ``daz_get_request_result``, or stop queued work with ``daz_cancel_request``.
-
-    Args:
-        script_file: Absolute path to the .dsa/.ds file on the DAZ Studio machine.
-        args: Optional JSON-serialisable object available through
-            ``getArguments()[0]`` in the script.
-        report_file: Optional absolute path to a per-job JSONL event file. The
-            server truncates it on submission and exposes its structured
-            progress, bounded log tail, and output manifest through the normal
-            request status/result tools.
-        idempotency_key: Optional key you choose (1-255 printable ASCII, no
-            spaces). Resubmitting with the same key and the same arguments
-            returns the original request instead of queuing a duplicate;
-            reuse it when retrying a call that timed out.
-
-    Returns:
-        The queued job record: request_id, status, and submitted_at.
+    DAZ Studio loads the file when the job starts, so ``getScriptFileName()``
+    and relative ``include()`` keep working. ``report_file`` is a per-job
+    JSONL event file whose progress, log tail and output manifest the request
+    status/result calls expose.
     """
     try:
         request_id = await get_async_daz_client().execute_file_async_submit(
@@ -163,6 +147,17 @@ async def daz_execute_file_async(
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
     return {"request_id": request_id, "status": "queued"}
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_execute_file_async(
+    script_file: str,
+    args: dict[str, Any] | None = None,
+    report_file: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """Deprecated, removed in 0.12.0: use daz_run_script_job."""
+    return await submit_file_job(script_file, args, report_file, idempotency_key)
 
 
 @mcp.tool(tags={"desktop"}, annotations=READ_ONLY)

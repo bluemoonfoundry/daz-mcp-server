@@ -2427,51 +2427,13 @@ For long-running operations (full renders, animation export, multi-camera batch)
 
 **Key constraint:** DAZ Studio is single-threaded. Async means the HTTP connection is released immediately — execution is still serial.
 
-#### `daz_render_async`
-Submit a render asynchronously. Returns immediately with a `request_id`.
+The render tools take `wait` (default `true`): `daz_render`, `daz_render_with_camera`,
+`daz_batch_render_cameras` and `daz_render_animation` with `wait=false` return the
+`request_id` (or `request_ids`) at once instead of waiting.
 
-**Arguments:**
-- `output_path` (string, optional): Output file path
-
-**Returns:**
-```json
-{
-  "request_id": "render-a3f2b891",
-  "status": "queued",
-  "submitted_at": "2026-04-09T10:15:00"
-}
-```
-
----
-
-#### `daz_render_with_camera_async`
-Submit a camera-specific render asynchronously.
-
-**Arguments:**
-- `camera_label` (string): Camera to render from
-- `output_path` (string, optional): Output file path
-
----
-
-#### `daz_batch_render_cameras_async`
-Submit a multi-camera batch render asynchronously.
-
-**Arguments:**
-- `cameras` (list[string]): Camera labels
-- `output_dir` (string): Output directory
-- `base_filename` (string, default `"render"`): Base filename
-
----
-
-#### `daz_render_animation_async`
-Submit an animation render asynchronously.
-
-**Arguments:**
-- `output_dir` (string): Output directory
-- `start_frame` (int, optional): First frame
-- `end_frame` (int, optional): Last frame
-- `filename_pattern` (string, default `"frame"`): Filename prefix
-- `camera` (string, optional): Camera to render from
+#### Deprecated: `daz_render_async`, `daz_render_with_camera_async`, `daz_batch_render_cameras_async`, `daz_render_animation_async`
+Aliases kept until 0.12.0. Use the tool without `_async` and pass `wait=false`;
+the arguments are the same.
 
 ---
 
@@ -3222,22 +3184,20 @@ daz_set_render_output(output_path="C:/renders/scene01.png", width=1920, height=1
 ### 🎬 Rendering Tools
 
 #### `daz_render`
-Trigger a render using current DAZ Studio render settings.
+Render the scene to an image file.
 
 **Arguments:**
-- `output_path` (string, optional): Absolute path for output image (e.g., `"C:/renders/output.png"`)
+- `output_path` (string, optional): Absolute path for output image (e.g., `"C:/renders/output.png"`); defaults to the Render Settings path
+- `width`, `height` (int, optional, paired), `camera` (string, optional), `engine` (`"iray"`, `"3delight"`, `"filament"`), `iray_samples` (int): override the current Render Settings for this render
+- `wait` (bool, default `true`): wait for the render, or return its `request_id` at once
+- `idempotency_key` (string, optional): a retry with the same key and arguments returns the original request
 
-**Returns:**
-```json
-{
-  "success": true
-}
-```
+**Returns:** `{success, outputPath, request_id, result}`, or with `wait=false`
+`{request_id, status, submitted_at}`.
 
 **Notes:**
-- Uses DAZ Studio's currently configured render settings (dimensions, quality, engine)
-- Blocks until render completes (increase `DAZ_TIMEOUT` for long renders)
-- If `output_path` is omitted, uses DAZ Studio's configured output path
+- A waiting call returns after `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300) with an error naming the still-running request
+- With a `camera`, the viewport camera is restored afterwards
 
 **Use when:** Rendering the current scene setup.
 
@@ -3448,11 +3408,12 @@ daz_load_pose("Alice", "C:/poses/reaching.json", bone_group="arms_only")
 ### 🔧 Low-Level Tools
 
 #### `daz_execute`
-Execute arbitrary inline DazScript code.
+Execute inline DazScript, or a script file on the DAZ Studio machine, and return its result.
 
 **Arguments:**
 - `script` (string): DazScript (JavaScript) source code
-- `args` (dict, optional): JSON object accessible in script as `args` variable
+- `script_file` (string): absolute path to a `.dsa`/`.ds` file to run instead (`getScriptFileName()` and relative `include()` work)
+- `args` (dict, optional): JSON object, the `args` variable in an inline script and `getArguments()[0]` in both
 
 **Returns:**
 ```json
@@ -3479,28 +3440,10 @@ script = "(function(){ return Scene.getNumNodes(); })()"
 
 ---
 
-#### `daz_execute_file`
-Execute a DazScript file from disk.
-
-**Arguments:**
-- `script_file` (string): Absolute path to `.dsa` or `.ds` file
-- `args` (dict, optional): JSON object accessible as `args` in the script
-
-**Returns:** Same format as `daz_execute`
-
-**Use when:** Running complex scripts stored in files, especially scripts that use `include()` or `getScriptFileName()`.
-
-#### `daz_execute_file_async`
-Submit a DazScript file as a background job and return its `request_id`
-immediately. The file is loaded by DAZ Studio when the job starts, preserving
-`getScriptFileName()` and relative `include()` behavior.
-
-Use `daz_get_request_status`, `daz_get_request_result`, and
-`daz_cancel_request` to manage the job. Prefer this over `daz_execute_file` for
-pose sweeps, simulations, exports, and other work that can exceed the MCP HTTP
-timeout. Pass `report_file` to opt into structured live observation; the script
-writes JSONL progress/log/output events there, and status/result responses carry
-the resulting progress detail, newest 100 log entries, and output manifest.
+#### Deprecated: `daz_execute_file`, `daz_execute_file_async`
+Aliases kept until 0.12.0. Use `daz_execute(script_file=...)` instead of
+`daz_execute_file`, and `daz_run_script_job` (same arguments, with `parameters`
+for `args`) instead of `daz_execute_file_async`.
 
 ---
 

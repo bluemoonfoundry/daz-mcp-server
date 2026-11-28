@@ -113,91 +113,27 @@ async def daz_create_scene(
     description: str,
     characters: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Generate a complete scene from a natural language description.
+    """Set up lights, character placement and cameras from a short description.
 
-    Automatically creates a scene setup including lighting, cameras, and character
-    positioning based on a text description. Uses template-based scene generation
-    with keyword matching to identify scene types and apply appropriate setups.
-
-    Perfect for quickly setting up common scene types without manual configuration.
-
-    Supported Scene Types (detected via keywords):
-        - "dining" / "dinner" / "meal" / "eat" - Dining/meal scene
-        - "interview" / "meeting" / "business" - Interview/business meeting
-        - "portrait" / "headshot" / "photo" - Portrait/photography
-        - "conversation" / "talking" / "chat" - Conversation scene
-        - Generic fallback for unrecognized descriptions
+    Keyword templates pick the scene type: dining (dinner, meal, eat),
+    interview (meeting, business), portrait (headshot, photo), conversation
+    (talking, chat), else generic. It adds spot lights for that type (and
+    sets the environment to Scene Only), faces the first two characters at
+    the type's distance, and builds cameras with ``dazpy.shot_library``
+    labelled by shot id (``MST_Alice-Bob``, ``OTS_Bob_over_Alice``,
+    ``CU_Alice``): dining master + OTS, interview master + medium single,
+    conversation a shot/reverse-shot pair, portrait close-up + medium
+    close-up, otherwise wide + medium. No characters: no cameras or placement.
+    Existing nodes are kept; props, poses and emotions are not applied.
 
     Args:
-        description: Natural language description of the scene.
-            - "romantic dinner for two"
-            - "job interview scene"
-            - "professional portrait"
-            - "two friends having a conversation"
-            - "business meeting"
-
-        characters: Optional list of character labels already loaded in the scene.
-            Characters will be positioned appropriately for the scene type.
-            If empty/None, scene will still be set up but positioning skipped.
+        description: The scene, e.g. "romantic dinner for two", "job interview".
+        characters: Labels of figures already in the scene (works best with 1-2).
 
     Returns:
-        Dict with:
-        - sceneType: Detected scene type ("dining", "interview", "portrait", "conversation",
-          "generic")
-        - description: Original description
-        - charactersUsed: Number of characters processed
-        - actions: List of actions performed (what was set up)
-        - cameras: List of {type, purpose, label, shotId, position, focalLength, ...}
-        - continuity: 180-degree-rule issues between the first two characters
-        - suggestions: List of suggestions for improving the scene
-
-    What Gets Created:
-        1. **Lighting**: Scene-appropriate lighting setup (spot lights)
-           - Dining: Warm romantic or standard dining lights
-           - Interview: Professional three-point lighting
-           - Portrait: Classic three-point portrait lighting
-           - Conversation: Natural conversational lighting
-           - Environment mode set to "Scene Only" (disables dome)
-
-        2. **Character Positioning**: Logical positioning for scene type
-           - Dining: Facing across table distance
-           - Interview: Facing each other at interview distance
-           - Conversation: Facing at conversation distance (closer than interview)
-
-        3. **Cameras**: built with ``dazpy.shot_library`` and labelled with their
-           shot ids (``MST_Alice-Bob``, ``OTS_Bob_over_Alice``, ``CU_Alice``...)
-           - Dining: master + over-the-shoulder (2 characters)
-           - Interview: master + medium single (2 characters)
-           - Conversation: shot/reverse-shot pair on one side of the line
-           - Portrait: close-up + medium close-up
-           - Otherwise: wide + medium (master + medium with 2 characters)
-           No characters: no cameras.
-
-        4. **Suggestions**: Actionable next steps for scene enhancement
-
-    Notes:
-        - Requires characters to be already loaded in scene
-        - Creates new cameras and lights (doesn't delete existing)
-        - Scene type detection is keyword-based (simple matching)
-        - Generic fallback if no template matches
-        - Props are not automatically loaded (suggested in suggestions list)
-        - All positioning uses world-space coordinates
-        - Lighting intensities calibrated for Iray rendering
-
-    Limitations:
-        - Does not load props automatically (manual loading required)
-        - Does not apply poses or emotions (use daz_set_emotion separately)
-        - Simple keyword matching (not full NL understanding)
-        - Limited to pre-defined scene templates
-        - Works best with 1-2 characters
-
-    Follow-up Actions:
-        After scene generation, you can:
-        - Load props manually with daz_load_file()
-        - Apply character emotions with daz_set_emotion()
-        - Fine-tune lighting with daz_set_property()
-        - Adjust camera positions with daz_set_property()
-        - Preview cameras with daz_set_active_camera()
+        ``sceneType``, ``description``, ``charactersUsed``, ``actions``,
+        ``cameras`` ({type, purpose, label, shotId, position, focalLength, ...}),
+        ``continuity`` (180-degree-rule issues) and ``suggestions``.
     """
     # Validate description
     if not description or len(description.strip()) == 0:
@@ -614,45 +550,29 @@ async def daz_sync_character_beats(
     hold_frames: int = 20,
     ease_out_frames: int = 12,
 ) -> dict:
-    """Synchronize timed expressions across multiple characters at a dramatic beat.
+    """Key timed expressions on several characters around one dramatic beat.
 
-    Applies daz_time_expression to each character in sequence, staggering their
-    peak frames slightly so reactions feel natural rather than robotically simultaneous.
-    The first character peaks at beat_frame; subsequent characters peak at
-    beat_frame + (index * stagger_frames).
+    Runs daz_time_expression per character; character ``i`` peaks at
+    ``beat_frame + i * stagger_frames`` so reactions don't look simultaneous.
+    A failure on one character doesn't stop the others (see ``results``).
+    Baselines are not set; use daz_time_expression's ``baseline_frame`` to
+    clear earlier expressions.
 
     Args:
-        beat_frame: Frame at which the primary (first) character peaks.
-        characters: List of character definition dicts. Each dict must contain:
-            - "label" (str): Scene node label of the character.
-            - "emotion" (str): Emotion name (same set as daz_time_expression).
-            Optional per-character overrides:
-            - "intensity" (float): Override intensity for this character (default 0.7).
-            - "stagger_offset" (int): Override frame offset from beat_frame for
-              this character. Overrides automatic stagger_frames calculation.
-            - "ease_in_frames" (int): Override ease-in duration.
-            - "hold_frames" (int): Override hold duration.
-            - "ease_out_frames" (int): Override ease-out duration.
-        stagger_frames: Default frames between each character's peak
-            (default 5). Set to 0 for simultaneous reactions.
-        ease_in_frames: Default ease-in duration shared across all characters
-            unless overridden per-character (default 8).
-        hold_frames: Default hold duration (default 20).
-        ease_out_frames: Default ease-out duration (default 12).
+        beat_frame: Frame where the first character peaks.
+        characters: Dicts with ``label`` and ``emotion`` (as daz_time_expression),
+            optionally ``intensity`` (default 0.7), ``stagger_offset`` (frames
+            from beat_frame, replaces the automatic stagger),
+            ``ease_in_frames``, ``hold_frames``, ``ease_out_frames``.
+        stagger_frames: Frames between peaks (default 5; 0 = together).
+        ease_in_frames: Default ease-in (8).
+        hold_frames: Default hold (20).
+        ease_out_frames: Default ease-out (12).
 
     Returns:
-        dict with keys: beatFrame, characterCount, totalKeyframes,
-        results (list of per-character daz_time_expression results),
-        schedule (list of {character, emotion, peakFrame} for overview),
-        suggestions.
-
-    Notes:
-        - Each character is processed sequentially; the full batch may take a
-          few seconds for scenes with many morphs
-        - Per-character errors do not abort the batch — check results for notFound
-        - Combine with daz_animate_conversation for expression-timed dialogue scenes
-        - Use baseline_frame in daz_time_expression to clear previous expressions
-          before a beat (daz_sync_character_beats does not set baselines)
+        ``beatFrame``, ``characterCount``, ``totalKeyframes``, ``results``
+        (per character), ``schedule`` ({character, emotion, peakFrame}) and
+        ``suggestions``.
     """
     if not characters:
         return {"beatFrame": beat_frame, "characterCount": 0, "totalKeyframes": 0,

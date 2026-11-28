@@ -711,56 +711,32 @@ async def daz_plan_shot(
     mood: str = "neutral",
     composition_rule: str = "rule-of-thirds",
 ) -> dict:
-    """Analyse the current scene and return a concrete shot plan with camera, lighting,
-    and character placement recommendations.
+    """Plan a shot for the current scene without changing it.
 
-    No changes are made to the scene — this is a pure planning / advisory tool.
-    It reads scene state (figure positions, existing cameras/lights), builds the
-    shot with ``dazpy.shot_library`` and returns it (``shot``: a
-    ``dazpy.shots.Shot`` dict, ready for ``apply_shot`` or a scene recipe)
-    with a step-by-step action plan and recommended tool calls.
+    Reads figure positions and existing cameras/lights, builds the shot with
+    ``dazpy.shot_library`` (sized for the shot type's default lens, camera on
+    the subject's +Z front side) and returns it with camera, lighting and
+    character recommendations and copy-pasteable tool calls.
 
     Args:
-        shot_type: Cinematic shot size — one of:
-            "extreme-close-up", "close-up", "medium-close-up", "medium-shot",
-            "medium-full", "full-shot", "wide-shot", "extreme-wide",
-            "two-shot", "over-shoulder"
-        subject_label: Scene node label for the primary subject (figure or prop).
-            Framed as a standing figure at its root. If omitted, a figure
-            standing at the scene origin is assumed. "two-shot" and
-            "over-shoulder" pair the subject with the nearest other figure
-            (the OTS looks over that figure's shoulder onto the subject).
-        camera_label: Existing camera to use for recommendation context. If provided,
-            tool call suggestions reference this camera by name.
-        mood: Emotional tone that drives the lighting recommendation — one of:
-            "neutral", "dramatic", "happy", "sad", "tense", "romantic",
-            "horror", "action"
-        composition_rule: Where the subject sits in frame — one of:
-            "rule-of-thirds" (right third), "center-frame", "golden-ratio"
-            (right golden section), "leading-lines" (left third, low angle).
-            The camera turns; it does not move.
+        shot_type: extreme-close-up, close-up, medium-close-up, medium-shot,
+            medium-full, full-shot, wide-shot, extreme-wide, two-shot or
+            over-shoulder (these two pair the subject with the nearest figure).
+        subject_label: Node to frame (default: a figure standing at the origin).
+        camera_label: Existing camera to name in the suggested tool calls.
+        mood: Drives the lighting advice: neutral, dramatic, happy, sad, tense,
+            romantic, horror or action.
+        composition_rule: rule-of-thirds (right third), center-frame,
+            golden-ratio or leading-lines (left third, low angle); the camera
+            turns, it does not move.
 
     Returns:
-        dict with keys:
-        - shotType, shotDescription, mood, compositionRule
-        - subject, camera
-        - sceneState: {numCameras, numLights, numSkeletons, figures[]}
-        - recommendations:
-            - camera: {position, aim, focalLength, distanceFromSubject (to the aim
-                       point), horizontalAngle (0 = subject's +Z front),
-                       verticalAngle (degrees above the aim), steps[]}
-            - lighting: {preset, keyFlux, fillFlux, rimFlux, keyAngle, notes, steps[]}
-            - character: {steps[]}
-            - toolSequence: ordered list of suggested tool calls to execute
-        - shot: the planned shot (``dazpy.shots.Shot.to_dict()``)
-
-    Notes:
-        - No scene changes are made; this is a read-only advisory call
-        - Sizes fit the shot type's default lens (24mm wide ... 100mm extreme
-          close-up); the camera stands on the subject's front (+Z) side
-        - Lighting flux values assume Iray renderer; adjust for other renderers
-        - toolSequence contains copy-pasteable tool call strings with real values
-        - Follow up with daz_apply_lighting_preset, daz_orbit_camera_around, etc.
+        ``shotType``, ``shotDescription``, ``mood``, ``compositionRule``,
+        ``subject``, ``camera``, ``sceneState``, ``recommendations`` (camera:
+        position, aim, focalLength, distanceFromSubject, horizontalAngle,
+        verticalAngle; lighting: preset and Iray flux values; character;
+        ``toolSequence``) and ``shot`` (a ``dazpy.shots.Shot`` dict for
+        ``apply_shot`` or a scene recipe).
     """
     if shot_type not in _VALID_SHOT_TYPES:
         raise ToolError(
@@ -895,62 +871,36 @@ async def daz_create_storyboard(
     frames_per_shot: int = 90,
     save_presets: bool = True,
 ) -> dict:
-    """Generate a multi-shot storyboard: creates a named camera for each shot,
-    positions it according to shot type, and returns a complete shot list with
-    frame ranges and metadata.
+    """Build a multi-shot storyboard: one camera per shot plus a timed shot list.
 
-    Each shot is built with ``dazpy.shot_library`` and, when save_presets=True,
-    applied to its own camera node. The returned data includes frame ranges
-    for the full timeline, per-shot details, and the whole board as a
-    ``dazpy.shots.Sequence`` dict (``sequence``) whose shots carry their frame
-    range and storyboard text.
+    Shots are built with ``dazpy.shot_library``; frame ranges are contiguous
+    from ``start_frame``. Cameras are named ``<title>_Cam1``, ``_Cam2``... unless
+    overridden; an existing camera with that label is reused and re-aimed.
+    Max 20 shots.
 
     Args:
-        title: Name for this storyboard (used as camera name prefix).
-        shots: List of shot definition dicts. Each dict may contain:
-            - shotType (str): One of the standard shot sizes (default "medium-shot").
-                Valid: "extreme-close-up", "close-up", "medium-close-up",
-                "medium-shot", "medium-full", "full-shot", "wide-shot",
-                "extreme-wide", "two-shot", "over-shoulder"
-            - label (str): Human-readable shot name (e.g. "Scene 1 - Establishing").
-            - subjectLabel (str): Scene node to frame (default: a figure at the origin).
-            - partnerLabel (str): Second figure for "two-shot" / "over-shoulder"
-              (the OTS looks over the partner's shoulder onto the subject).
-              Default: the figure nearest the subject.
-            - cameraLabel (str): Override camera node name (default: title_Cam1, etc.).
-            - durationFrames (int): Shot length in frames (default: frames_per_shot).
-            - focalLength (int): Override focal length in mm.
-            - distance (int): Override camera-to-subject distance in cm.
-            - angle (int): Camera azimuth in degrees around the subject
-              (0 = the subject's +Z front, 90 = its +X side).
-            - description (str): Scene description / visual note.
-            - action (str): Character action description.
-            - dialogue (str): Spoken dialogue for this shot.
-            - notes (str): Free-form notes.
-            snake_case keys (shot_type, subject, partner, camera, duration,
-            focal_length) are accepted too.
-        start_frame: First frame of the storyboard timeline (default 0).
-        frames_per_shot: Default frame count when durationFrames is not specified
-            per shot (default 90 = 3 seconds at 30fps).
-        save_presets: If True (default), create a camera node in the scene for
-            each shot. If False, return planning data only without scene changes.
+        title: Storyboard name (camera name prefix).
+        shots: Shot dicts with optional keys: ``shotType`` (extreme-close-up,
+            close-up, medium-close-up, medium-shot (default), medium-full,
+            full-shot, wide-shot, extreme-wide, two-shot, over-shoulder),
+            ``label``, ``subjectLabel`` (default: a figure at the origin),
+            ``partnerLabel`` (two-shot/OTS partner; default nearest figure),
+            ``cameraLabel``, ``durationFrames``, ``focalLength`` (mm),
+            ``distance`` (cm), ``angle`` (azimuth, 0 = subject's +Z front),
+            ``description``, ``action``, ``dialogue``, ``notes``. snake_case
+            keys (shot_type, subject, partner, camera, duration, focal_length)
+            work too.
+        start_frame: First frame (default 0).
+        frames_per_shot: Default shot length (default 90).
+        save_presets: Create/aim the cameras (default) or only plan.
 
     Returns:
-        dict with keys: title, totalShots, totalFrames, totalSeconds,
-        startFrame, endFrame, shots[], cameras[] (labels of applied cameras),
-        sequence (``Sequence.to_dict()``), suggestions[].
-        Each shot entry contains: shotNumber, shotId, label, shotType, subject,
-        camera, cameraCreated, applied, position, focalLength, distance (to the
-        aim point), angle, startFrame, endFrame, durationFrames,
-        durationSeconds, description, action, dialogue.
-
-    Notes:
-        - Maximum 20 shots per storyboard
-        - Camera nodes are named <title>_Cam1, _Cam2, etc. unless overridden
-        - If a camera with the same label already exists, it is reused and re-aimed
-        - Frame ranges are contiguous: shot N+1 starts at shot N's endFrame + 1
-        - Use the suggestions[3] string to set the timeline range before rendering
-        - Combine with daz_create_shot_sequence for automatic multi-camera coverage
+        ``title``, ``totalShots``, ``totalFrames``, ``totalSeconds``,
+        ``startFrame``, ``endFrame``, ``shots`` (per shot: shotNumber, shotId,
+        label, shotType, subject, camera, cameraCreated, applied, position,
+        focalLength, distance, angle, start/end/durationFrames,
+        durationSeconds, description, action, dialogue), ``cameras``,
+        ``sequence`` (``dazpy.shots.Sequence`` dict) and ``suggestions``.
     """
     if not shots:
         raise ToolError("shots list must not be empty")

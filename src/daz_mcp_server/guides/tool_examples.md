@@ -1168,12 +1168,13 @@ for frame in range(info['startFrame'], info['endFrame'] + 1, 5):
     )
 ```
 
-### `daz_batch_render_cameras_async`
+### `daz_batch_render_cameras`
 
 ```
-batch = await daz_batch_render_cameras_async(
+batch = await daz_batch_render_cameras(
     cameras=["Cam_0", "Cam_45", "Cam_90"],
-    output_dir="C:/renders/turntable"
+    output_dir="C:/renders/turntable",
+    wait=False,
 )
 for req_id in batch["request_ids"]:
     result = await daz_get_request_result(req_id, wait=True)
@@ -1203,7 +1204,7 @@ daz_render("/test.png")
 
 # Final quality async render
 daz_set_render_quality("final")
-req = await daz_render_async("/final.png")
+req = await daz_render("/final.png", wait=False)
 result = await daz_get_request_result(req["request_id"], wait=True)
 ```
 

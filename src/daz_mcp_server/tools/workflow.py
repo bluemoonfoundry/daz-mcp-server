@@ -36,7 +36,7 @@ from .render import (
     daz_get_request_status,
 )
 from .scene import daz_scene_info
-from .utility import daz_execute_file_async, daz_script_help
+from .utility import daz_script_help, submit_file_job
 
 
 _DEFAULT_TAG = {"default"}
@@ -125,8 +125,8 @@ async def daz_run_script_job(
     suffix = Path(script_file).suffix.lower()
     if suffix not in {".ds", ".dsa"}:
         raise ToolError("A script job file must be a .dsa or .ds file")
-    return await daz_execute_file_async(script_file, parameters, report_file,
-                                        idempotency_key=idempotency_key)
+    return await submit_file_job(script_file, parameters, report_file,
+                                 idempotency_key=idempotency_key)
 
 
 # Largest file returned inline; a bigger one (a 4K EXR, a frame sequence's

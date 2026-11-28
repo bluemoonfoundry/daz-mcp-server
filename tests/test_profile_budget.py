@@ -20,7 +20,7 @@ _spec.loader.exec_module(profile_budget)
 BUDGETS = {
     "compact": 18_000,
     "desktop": 34_000,
-    "expert": 270_000,
+    "expert": 262_000,
 }
 
 

@@ -75,6 +75,18 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- The sync and async render tools are merged: `daz_render`,
+  `daz_render_with_camera`, `daz_batch_render_cameras` and
+  `daz_render_animation` take `wait` (default `true`, the old behavior;
+  `false` returns the request id at once, as the `*_async` tools did) and the
+  async tools' options (`width`/`height`, `engine`, `iray_samples`,
+  `idempotency_key`, and `camera` on `daz_render`). `daz_execute` takes
+  `script_file` to run a file instead of inline `script`. Batch renders name
+  files `<base>_<camera>.png` with non-alphanumeric characters replaced by
+  `_` in both modes (the async batch used the raw label). The four
+  cinematic descriptions over 3k characters (`daz_create_scene`,
+  `daz_create_storyboard`, `daz_plan_shot`, `daz_sync_character_beats`)
+  are shorter; the expert tool list drops by about 10k characters.
 - `daz_run_dforce_simulation` and `daz_recipe_render` no longer block inside
   one long dazpy call. They submit async jobs and wait for them with MCP
   progress notifications, up to `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300 s).
@@ -284,6 +296,15 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   `time_step()` and typed `all_node_transforms()`.
 - 102 registered scripts are removed (107 to 5), and a unit test fails if any
   registered script is no longer called by a tool.
+
+### Deprecated
+
+- `daz_render_async`, `daz_render_with_camera_async`,
+  `daz_batch_render_cameras_async` and `daz_render_animation_async`: use the
+  tool without `_async` with `wait=False`. `daz_execute_file`: use
+  `daz_execute(script_file=...)`. `daz_execute_file_async`: use
+  `daz_run_script_job`. They still work, with one-line descriptions, and will
+  be removed in 0.12.0.
 
 ### Removed
 
