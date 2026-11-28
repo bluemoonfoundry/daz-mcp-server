@@ -8,7 +8,7 @@ import pytest
 from dazpy import BatchPropertyResult, CameraInfo, LightInfo, NodeInfo, PropertyDetails
 from dazpy.exceptions import NodeNotFoundError
 
-from daz_mcp_server.tools import cinematic
+from daz_mcp_server.tools import node_config
 
 
 def _p(name, value):
@@ -68,14 +68,14 @@ class FakeScene:
 @pytest.fixture()
 def scene(monkeypatch):
     s = FakeScene()
-    monkeypatch.setattr(cinematic, "get_scene", lambda: s)
-    monkeypatch.setattr(cinematic, "_skeleton_nodes", lambda sc: sc.skeletons())
+    monkeypatch.setattr(node_config, "get_scene", lambda: s)
+    monkeypatch.setattr(node_config, "_skeleton_nodes", lambda sc: sc.skeletons())
     return s
 
 
 async def test_export_all_nodes(scene, tmp_path):
     out = tmp_path / "cfg.json"
-    r = await cinematic.daz_export_node_config(str(out))
+    r = await node_config.daz_export_node_config(str(out))
     data = json.loads(out.read_text(encoding="utf-8"))
     g9 = data["nodes"]["Genesis 9"]
     assert g9 == {"_type": "DzFigure", "XTranslate": 5.0, "Scale": 1.0, "Smile": 0.4}
@@ -86,7 +86,7 @@ async def test_export_all_nodes(scene, tmp_path):
 
 async def test_export_transforms_only(scene, tmp_path):
     out = tmp_path / "cfg.json"
-    await cinematic.daz_export_node_config(str(out), ["Genesis 9"], ["transforms"])
+    await node_config.daz_export_node_config(str(out), ["Genesis 9"], ["transforms"])
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["nodes"] == {"Genesis 9": {"_type": "DzFigure", "XTranslate": 5.0, "Scale": 1.0}}
 
@@ -97,7 +97,7 @@ async def test_import_one_batch_with_status(scene, tmp_path):
         "Genesis 9": {"_type": "DzFigure", "XTranslate": 10.0, "Bogus": 1},
         "Key": {"Flux": 900.0},
         "Ghost": {"XTranslate": 1.0}}}), encoding="utf-8")
-    r = await cinematic.daz_import_node_config(str(cfg), scale_transforms=2.0)
+    r = await node_config.daz_import_node_config(str(cfg), scale_transforms=2.0)
     assert len(scene.batches) == 1
     assert ("Genesis 9", "XTranslate", 20.0) in scene.batches[0]
     by_node = {x["node"]: x for x in r["results"]}
@@ -111,5 +111,5 @@ async def test_import_one_batch_with_status(scene, tmp_path):
 async def test_import_missing_node_is_error_without_skip(scene, tmp_path):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({"Ghost": {"XTranslate": 1.0}}), encoding="utf-8")
-    r = await cinematic.daz_import_node_config(str(cfg), skip_missing=False)
+    r = await node_config.daz_import_node_config(str(cfg), skip_missing=False)
     assert r["results"][0]["status"] == "error" and r["failureCount"] == 1

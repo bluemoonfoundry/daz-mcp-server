@@ -19,7 +19,7 @@ from fastmcp.exceptions import ToolError
 
 from daz_mcp_server.tools.animation import daz_clear_animation
 from daz_mcp_server.tools.camera_light import daz_apply_lighting_preset, daz_list_lights
-from daz_mcp_server.tools.cinematic import (
+from daz_mcp_server.tools.cinematic_look import (
     daz_animate_light,
     daz_apply_visual_style,
     daz_create_light_sequence,

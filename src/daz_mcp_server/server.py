@@ -37,7 +37,10 @@ from .tools.animation import *  # noqa: F401,F403
 from .tools.material import *  # noqa: F401,F403
 from .tools.utility import *  # noqa: F401,F403
 from .tools.content import *  # noqa: F401,F403
-from .tools.cinematic import *  # noqa: F401,F403
+from .tools.cinematic_camera import *  # noqa: F401,F403
+from .tools.cinematic_performance import *  # noqa: F401,F403
+from .tools.cinematic_look import *  # noqa: F401,F403
+from .tools.node_config import *  # noqa: F401,F403
 from .tools.wardrobe import *  # noqa: F401,F403
 from .tools.hair import *  # noqa: F401,F403
 from .tools.shell import *  # noqa: F401,F403

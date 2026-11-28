@@ -10,7 +10,7 @@ from dazpy.exceptions import NodeNotFoundError
 from fastmcp.exceptions import ToolError
 
 from daz_mcp_server import _cinematic_lighting as cl
-from daz_mcp_server.tools import cinematic
+from daz_mcp_server.tools import cinematic_look
 
 
 class FakeLight:
@@ -99,7 +99,7 @@ def scene(monkeypatch):
 
 
 async def test_fade_in_keys_frames_not_ticks(scene):
-    r = await cinematic.daz_animate_light("Key", "fade-in", 0, 30, 1500.0)
+    r = await cinematic_look.daz_animate_light("Key", "fade-in", 0, 30, 1500.0)
     assert scene.nodes["Key"].flux_keys == [(0, 0.0), (30, 1500.0)]
     assert r["keyframesCreated"] == 2
 
@@ -112,7 +112,7 @@ def test_flicker_and_pulse_and_strobe_shapes():
 
 
 async def test_color_cycle_keys_light_color(scene):
-    r = await cinematic.daz_animate_light("Key", "color-cycle", 0, 90)
+    r = await cinematic_look.daz_animate_light("Key", "color-cycle", 0, 90)
     keys = scene.nodes["Key"].color_keys
     assert keys[0] == (0, (255.0, 204.0, 127.5)) and len(keys) == 4
     assert r["keyframes"][2] == {"frame": 59, "r": 0.5, "g": 0.7, "b": 1.0}
@@ -120,11 +120,11 @@ async def test_color_cycle_keys_light_color(scene):
 
 async def test_light_without_flux_is_error(scene):
     with pytest.raises(ToolError, match="no Flux"):
-        await cinematic.daz_animate_light("Lamp", "fade-out", 0, 10)
+        await cinematic_look.daz_animate_light("Lamp", "fade-out", 0, 10)
 
 
 async def test_light_sequence_creates_and_keys(scene):
-    r = await cinematic.daz_create_light_sequence("day-to-night", None, 0, 120)
+    r = await cinematic_look.daz_create_light_sequence("day-to-night", None, 0, 120)
     assert r["lightsCreated"] == ["Sun_Key", "Sky_Fill"]
     assert scene.nodes["Sun_Key"].flux_keys == [(0, 8000.0), (30, 6000.0), (60, 3000.0),
                                                 (90, 800.0), (120, 0.0)]
@@ -132,13 +132,13 @@ async def test_light_sequence_creates_and_keys(scene):
 
 
 async def test_light_sequence_without_creating(scene):
-    r = await cinematic.daz_create_light_sequence("interrogation", None, 0, 40,
+    r = await cinematic_look.daz_create_light_sequence("interrogation", None, 0, 40,
                                                   create_lights=False)
     assert r["lightsCreated"] == [] and r["totalKeyframes"] == 0
 
 
 async def test_atmosphere(scene):
-    r = await cinematic.daz_set_scene_atmosphere(environment_mode=0, environment_intensity=0.4,
+    r = await cinematic_look.daz_set_scene_atmosphere(environment_mode=0, environment_intensity=0.4,
                                                  draw_dome=False)
     assert FakeRS.calls[0] == ("mode", "dome_and_scene")
     assert r["changeCount"] == 3 and "Dome and Scene" in r["changesApplied"][0]
@@ -147,11 +147,11 @@ async def test_atmosphere(scene):
 async def test_atmosphere_without_environment_node(scene):
     FakeRS.env = False
     with pytest.raises(ToolError, match="No environment node"):
-        await cinematic.daz_set_scene_atmosphere(environment_mode=3)
+        await cinematic_look.daz_set_scene_atmosphere(environment_mode=3)
 
 
 async def test_visual_style(scene):
-    r = await cinematic.daz_apply_visual_style("noir", "Alice", 1.0)
+    r = await cinematic_look.daz_apply_visual_style("noir", "Alice", 1.0)
     key = scene.nodes["Style_Key"]
     assert key.props == {"Flux": 4000.0, "Shadow Softness": 0.1}
     assert key.calls[-1] == ("aim", (10.0, 130.0, 0.0))

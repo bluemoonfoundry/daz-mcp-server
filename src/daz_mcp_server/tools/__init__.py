@@ -15,7 +15,10 @@ from . import animation     # noqa: F401
 from . import material      # noqa: F401
 from . import utility       # noqa: F401
 from . import content       # noqa: F401
-from . import cinematic     # noqa: F401
+from . import cinematic_camera       # noqa: F401
+from . import cinematic_performance  # noqa: F401
+from . import cinematic_look         # noqa: F401
+from . import node_config            # noqa: F401
 from . import wardrobe      # noqa: F401
 from . import workflow      # noqa: F401
 from . import hair          # noqa: F401

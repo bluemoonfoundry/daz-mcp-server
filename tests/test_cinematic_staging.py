@@ -8,7 +8,7 @@ from dazpy.exceptions import NodeNotFoundError
 from fastmcp.exceptions import ToolError
 
 from daz_mcp_server import _cinematic_staging as st
-from daz_mcp_server.tools import cinematic
+from daz_mcp_server.tools import cinematic_performance
 
 
 class FakeNode:
@@ -63,7 +63,7 @@ def test_formations():
 
 
 async def test_arrange_facing_center_one_batch(scene):
-    r = await cinematic.daz_arrange_characters(["A", "B"], "line", 100, "center")
+    r = await cinematic_performance.daz_arrange_characters(["A", "B"], "line", 100, "center")
     assert len(scene.batches) == 1 and len(scene.batches[0]) == 8
     assert r["characters"][0] == {"label": "A", "position": {"x": -50.0, "y": 0.0, "z": 0.0},
                                   "rotation": 90.0}
@@ -71,15 +71,15 @@ async def test_arrange_facing_center_one_batch(scene):
 
 
 async def test_arrange_facing_camera(scene):
-    r = await cinematic.daz_arrange_characters(["A"], "line", 100, "camera")
+    r = await cinematic_performance.daz_arrange_characters(["A"], "line", 100, "camera")
     assert r["characters"][0]["rotation"] == 0.0
     scene.camera = ViewportCamera("Cam", "Cam", True, (500.0, 150.0, 0.0))
-    r = await cinematic.daz_arrange_characters(["A"], "line", 100, "camera")
+    r = await cinematic_performance.daz_arrange_characters(["A"], "line", 100, "camera")
     assert r["characters"][0]["rotation"] == 90.0
 
 
 async def test_character_path_keys_frames(scene):
-    r = await cinematic.daz_create_character_path("A", [
+    r = await cinematic_performance.daz_create_character_path("A", [
         {"frame": 30, "position": {"x": 100, "y": 0, "z": 0}},
         {"frame": 0, "position": {"x": 0, "y": 0, "z": 0}}])
     keys = scene.nodes["A"].keys
@@ -90,7 +90,7 @@ async def test_character_path_keys_frames(scene):
 
 async def test_path_missing_character(scene):
     with pytest.raises(ToolError, match="Node not found"):
-        await cinematic.daz_create_character_path("Z", [
+        await cinematic_performance.daz_create_character_path("Z", [
             {"frame": 0, "position": {"x": 0, "y": 0, "z": 0}},
             {"frame": 9, "position": {"x": 1, "y": 0, "z": 0}}])
 
@@ -131,7 +131,7 @@ async def test_conversation_keys_speaker_face_and_listener_look(scene):
     scene.nodes["A"] = ConvSkel("A", 1, ["neck1", "head"], ["facs_ctrl_Happy"])
     scene.nodes["B"] = ConvSkel("B", 2, ["neckLower", "head"], ["eCTRLHappy_HD"])
     scene.find_skeleton_by_label = lambda label: scene.nodes[label]
-    r = await cinematic.daz_animate_conversation("A", "B", [
+    r = await cinematic_performance.daz_animate_conversation("A", "B", [
         {"speaker": "A", "startFrame": 10, "endFrame": 40, "emotion": "happy",
          "intensity": 0.5}])
     assert scene.nodes["A"].keyed == [("facs_ctrl_Happy", [(10, 0.5)])]
@@ -143,7 +143,7 @@ async def test_conversation_keys_speaker_face_and_listener_look(scene):
 
 
 async def test_choreograph_faces_pair_at_action_spacing(scene):
-    r = await cinematic.daz_choreograph_action("fight", ["A", "B"])
+    r = await cinematic_performance.daz_choreograph_action("fight", ["A", "B"])
     assert r["positions"][0] == {"character": "A", "position": {"x": -50.0, "y": 0.0, "z": 0.0},
                                  "rotation": 90.0}
     assert r["positions"][1]["rotation"] == -90.0 and "angry" in " ".join(r["suggestions"])

@@ -38,7 +38,7 @@ DOMAINS: dict[str, tuple[str, ...]] = {
     "camera": ("camera_light",),
     "render": ("render",),
     "animation": ("animation",),
-    "cinematic": ("cinematic",),
+    "cinematic": ("cinematic_camera", "cinematic_performance", "cinematic_look", "node_config"),
     "materials": ("material",),
     "wardrobe": ("wardrobe", "hair", "shell"),
     "content": ("content",),

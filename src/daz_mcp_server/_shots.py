@@ -14,6 +14,7 @@ from dazpy import shot_library as sl
 from dazpy.exceptions import NodeNotFoundError
 from dazpy.math3 import Vec3
 from dazpy.shots import Shot
+from fastmcp.exceptions import ToolError
 
 #: MCP shot-type names -> dazpy shot sizes.
 SHOT_TYPES: dict[str, str] = {
@@ -249,8 +250,6 @@ def issues(found: list[sl.ContinuityIssue]) -> list[dict[str, Any]]:
 
 async def run(fn: Any) -> Any:
     """Run the synchronous dazpy body *fn* off the event loop, mapping errors to ToolError."""
-    from fastmcp.exceptions import ToolError
-
     from ._client import run_dazpy
     from ._errors import handle_dazpy_error
 
@@ -270,3 +269,25 @@ def group_node(scene: Any, label: str, at: Vec3) -> Any:
         return scene.find_node_by_label(label)
     except NodeNotFoundError:
         return scene.create_group(label, position=(at.x, at.y, at.z))
+
+
+def validate_waypoints(waypoints: list[dict[str, Any]]) -> None:
+    """Check a camera/character path's waypoints: 2-100 of
+    ``{position: {x, y, z}, frame: int >= 0}``; raise ToolError otherwise."""
+    if not waypoints or len(waypoints) < 2:
+        raise ToolError("At least 2 waypoints required")
+    if len(waypoints) > 100:
+        raise ToolError("Too many waypoints (max 100)")
+    for i, wp in enumerate(waypoints):
+        if "position" not in wp:
+            raise ToolError(f"Waypoint {i}: missing 'position' field")
+        if "frame" not in wp:
+            raise ToolError(f"Waypoint {i}: missing 'frame' field")
+        pos = wp["position"]
+        if not isinstance(pos, dict):
+            raise ToolError(f"Waypoint {i}: position must be a dict")
+        if "x" not in pos or "y" not in pos or "z" not in pos:
+            raise ToolError(f"Waypoint {i}: position must have x, y, z fields")
+        frame = wp["frame"]
+        if not isinstance(frame, int) or frame < 0:
+            raise ToolError(f"Waypoint {i}: frame must be a non-negative integer")

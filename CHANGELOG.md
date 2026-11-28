@@ -71,6 +71,17 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `tools/cinematic.py` (23 tools, 2.7k lines) is split into
+  `tools/cinematic_camera.py`, `cinematic_performance.py`, `cinematic_look.py`
+  and `node_config.py`. Tool names and the `cinematic` domain are unchanged;
+  code importing `daz_mcp_server.tools.cinematic` should import from the new
+  modules or from `daz_mcp_server.server`, which re-exports every tool
+  (it now includes the workflow and recipe tools too).
+- `daz://profiles` lists the compact and desktop tools from their registered
+  tags instead of a hand-kept count.
+- The original implementation plan and async design doc moved to
+  `docs/archive/`; the DazScript type definitions moved to
+  `docs/reference/daz_script_spec.d.ts`.
 - The `Example:` sections of the expert tools' descriptions moved to the
   new `daz://guide/tool_examples` guide, and `daz_load_morph_pro`'s
   description is shorter. The expert tool list drops from about 77k to
@@ -274,6 +285,15 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- A tool that fails with an exception that isn't from dazpy (a `KeyError` or
+  `ValueError` in the tool body, say) now returns a tool error naming the
+  exception type and message, with the traceback on stderr, instead of a
+  generic internal error.
+- `daz://recipe/schema/{version}` with a non-numeric or unknown version
+  returns a resource error naming the supported versions instead of an
+  unhandled `ValueError`.
+- `daz_browse_category` applies `sort_by`: `name` (case-insensitive, the
+  default) or `path`. It used to accept the parameter and ignore it.
 - `daz_create_camera_path` applies `easing` (linear, smooth, ease-in,
   ease-out) to the camera's position and rotation keys. It used to validate
   the value and then ignore it.

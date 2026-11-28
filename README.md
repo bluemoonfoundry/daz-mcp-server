@@ -2678,7 +2678,7 @@ daz_wait_for_scene_event(["scene.loaded", "scene.saved"], timeout_seconds=60)
 
 ### 🎬 Cinematic Director Workflow
 
-The cinematic module (`tools/cinematic.py`) provides 23 high-level tools for professional scene creation. The tools below are a selection of the most commonly used ones; additional tools include `daz_animate_camera_movement`, `daz_create_camera_path`, `daz_create_character_path`, `daz_arrange_characters`, `daz_choreograph_action`, `daz_setup_shot_coverage`, `daz_cover_conversation`, `daz_create_camera_rig`, `daz_animate_light`, `daz_create_light_sequence`, `daz_plan_shot`, `daz_create_storyboard`, `daz_set_focus_point`, `daz_animate_focus_pull`, `daz_time_expression`, and `daz_sync_character_beats`.
+The cinematic modules (`tools/cinematic_camera.py`, `cinematic_performance.py`, `cinematic_look.py` and `node_config.py`) provide 23 high-level tools for professional scene creation. The tools below are a selection of the most commonly used ones; additional tools include `daz_animate_camera_movement`, `daz_create_camera_path`, `daz_create_character_path`, `daz_arrange_characters`, `daz_choreograph_action`, `daz_setup_shot_coverage`, `daz_cover_conversation`, `daz_create_camera_rig`, `daz_animate_light`, `daz_create_light_sequence`, `daz_plan_shot`, `daz_create_storyboard`, `daz_set_focus_point`, `daz_animate_focus_pull`, `daz_time_expression`, and `daz_sync_character_beats`.
 
 #### `daz_create_shot_sequence`
 Create multi-camera shot sequences for cinematic storytelling.
@@ -3525,7 +3525,7 @@ The server was refactored from a single 15,000-line `server.py` into focused
 tool modules under `tools/`. A shared `_mcp.py` holds the `FastMCP` instance
 and all execute helpers, avoiding circular imports. Import-time side effects
 register the complete expert API; `_profile.py` then applies visibility at the
-MCP boundary. `tools/workflow.py` is the five-tool default facade and delegates
+MCP boundary. `tools/workflow.py` holds the compact job tools and delegates
 to the same implementations as the detailed tools.
 
 ### 🎬 Cinematic Director Workflow
@@ -3713,7 +3713,10 @@ daz-mcp-server/
 │       ├── material.py        # Materials: list, get, set, presets, copy (6 tools)
 │       ├── utility.py         # Status, execute, docs, validate, session stats (15 tools)
 │       ├── content.py         # Content browser, search, compatibility (8 tools)
-│       ├── cinematic.py       # Shot sequences, camera paths, storyboard (23 tools)
+│       ├── cinematic_camera.py      # Shot sequences, camera moves/paths, coverage, rigs, plans, focus (10 tools)
+│       ├── cinematic_performance.py # Scene from text, conversations, staging, timed expressions (7 tools)
+│       ├── cinematic_look.py        # Light animation, atmosphere, visual styles (4 tools)
+│       ├── node_config.py           # Node configuration export/import (2 tools)
 │       ├── hair.py            # Strand-based hair (2 tools)
 │       ├── shell.py           # Geometry shells and their face-group visibility (4 tools)
 │       └── wardrobe.py        # Clothing, dForce, subdivision, export (16 tools)

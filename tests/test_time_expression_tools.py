@@ -6,7 +6,7 @@ import pytest
 from dazpy import NodeInfo, NumericCandidateMatch
 from dazpy.exceptions import NodeNotFoundError
 
-from daz_mcp_server.tools import cinematic
+from daz_mcp_server.tools import cinematic_performance
 
 
 class FakeSkel:
@@ -52,12 +52,12 @@ class FakeScene:
 @pytest.fixture()
 def scene(monkeypatch):
     s = FakeScene()
-    monkeypatch.setattr(cinematic, "get_scene", lambda: s)
+    monkeypatch.setattr(cinematic_performance, "get_scene", lambda: s)
     return s
 
 
 async def test_time_expression_keys_face_controller_and_g9_chest(scene):
-    r = await cinematic.daz_time_expression("Alice", "happy", peak_frame=20, ease_in_frames=10,
+    r = await cinematic_performance.daz_time_expression("Alice", "happy", peak_frame=20, ease_in_frames=10,
                                             hold_frames=5, ease_out_frames=5, intensity=0.5)
     alice = scene.nodes["Alice"]
     assert alice.keyed == [("facs_ctrl_Happy", [(10, 0.0), (20, 0.5), (25, 0.5), (30, 0.0)])]
@@ -68,7 +68,7 @@ async def test_time_expression_keys_face_controller_and_g9_chest(scene):
 
 
 async def test_time_expression_baseline_and_feature_fallback(scene):
-    r = await cinematic.daz_time_expression("Bob", "loving", peak_frame=10, ease_in_frames=0,
+    r = await cinematic_performance.daz_time_expression("Bob", "loving", peak_frame=10, ease_in_frames=0,
                                             hold_frames=0, ease_out_frames=0, intensity=1.0,
                                             baseline_frame=None)
     bob = scene.nodes["Bob"]
@@ -80,11 +80,11 @@ async def test_time_expression_baseline_and_feature_fallback(scene):
 async def test_time_expression_missing_character(scene):
     from fastmcp.exceptions import ToolError
     with pytest.raises(ToolError, match="Node not found"):
-        await cinematic.daz_time_expression("Ghost", "happy", peak_frame=10)
+        await cinematic_performance.daz_time_expression("Ghost", "happy", peak_frame=10)
 
 
 async def test_sync_beats_reports_per_character(scene):
-    r = await cinematic.daz_sync_character_beats(
+    r = await cinematic_performance.daz_sync_character_beats(
         beat_frame=30,
         characters=[{"label": "Alice", "emotion": "sad"}, {"label": "Ghost", "emotion": "happy"}])
     by = {x["character"]: x for x in r["results"]}

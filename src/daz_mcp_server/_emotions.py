@@ -1,7 +1,7 @@
 """Shared emotion, posture and bone-role definitions.
 
 Used by tools/morph.py (daz_set_emotion, daz_set_body_language,
-daz_direct_gaze) and tools/cinematic.py (shot/story tools that reason about
+daz_direct_gaze) and tools/cinematic_*.py (shot/story tools that reason about
 emotional expression); centralized here so the copies cannot drift.
 
 Each emotion has:

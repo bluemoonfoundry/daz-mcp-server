@@ -18,14 +18,14 @@ from fastmcp.exceptions import ToolError
 
 from daz_mcp_server.tools.animation import daz_clear_animation
 from daz_mcp_server.tools.camera_light import daz_list_cameras
-from daz_mcp_server.tools.cinematic import (
+from daz_mcp_server.tools.cinematic_performance import (
     daz_animate_conversation,
     daz_arrange_characters,
     daz_choreograph_action,
     daz_create_character_path,
     daz_create_scene,
-    daz_create_shot_sequence,
 )
+from daz_mcp_server.tools.cinematic_camera import daz_create_shot_sequence
 from daz_mcp_server.tools.transform import daz_delete_node
 
 
