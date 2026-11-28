@@ -168,14 +168,9 @@ async def test_figure_info(scene):
 
 @pytest.fixture()
 def sim_wait(monkeypatch):
-    """Fake job submission (records script + args) and render.daz_wait_for_request."""
-    state = SimpleNamespace(calls=[], submits=[],
-                            result={"status": "completed", "result": {"error": None, "code": 0}})
-
-    class FakeAsync:
-        async def execute_async_submit(self, script, args=None, **_):
-            state.submits.append((script, args))
-            return f"job-{len(state.submits)}"
+    """Stand-in for render.daz_wait_for_request: records the waits, returns *result*."""
+    state = SimpleNamespace(calls=[], result={"status": "completed",
+                                              "result": {"error": None, "code": 0}})
 
     async def fake_wait(request_id, poll_interval_seconds=5.0, timeout_seconds=None):
         state.calls.append(request_id)
@@ -183,36 +178,28 @@ def sim_wait(monkeypatch):
             raise state.result
         return state.result
 
-    monkeypatch.setattr(wardrobe, "get_async_daz_client", lambda: FakeAsync())
     monkeypatch.setattr(wardrobe, "daz_wait_for_request", fake_wait)
     return state
 
 
 async def test_run_dforce_simulation(scene, sim_wait):
     r = await wardrobe.daz_run_dforce_simulation("Shirt")
-    _script, args = sim_wait.submits[0]
-    assert args == {"element_id": scene.resolve_node("Shirt").eid} and r["node"] == "Shirt"
+    assert scene.sim_calls == [["Shirt"]] and r["node"] == "Shirt"
     r = await wardrobe.daz_run_dforce_simulation()
-    assert sim_wait.submits[-1][1] == {"element_id": None}
-    assert r["node"] == "all simulatable nodes"
+    assert scene.sim_calls[-1] is None and r["node"] == "all simulatable nodes"
 
 
-async def test_run_dforce_simulation_script_reads_dzerror_code(scene, sim_wait):
-    """dazpy <= 2.17 tested the DzError object for truthiness, so every run
-    'failed' with '[object Object]'; the stopgap script reads valueOf() and
-    checks for dForce nodes before a whole-scene simulate()."""
+async def test_run_dforce_simulation_uses_dazpy_without_blocking(scene, sim_wait):
+    """dazpy >= 2.18 has the DzError fix (42c8), so the stopgap script is gone (a4m.28)."""
+    assert not hasattr(wardrobe, "_DFORCE_SIMULATE_SCRIPT")
     await wardrobe.daz_run_dforce_simulation()
-    script, _ = sim_wait.submits[0]
-    assert "valueOf" in script and "getErrorMessage" in script
-    assert "err ? String(err)" not in script
-    assert script.index("no dForce-enabled nodes") < script.index("mgr.simulate()")
-    assert "customSimulate" in script
+    assert scene.sim_waits == [False]
 
 
 async def test_run_dforce_simulation_unknown_node(scene, sim_wait):
     with pytest.raises(ToolError, match="Node not found"):
         await wardrobe.daz_run_dforce_simulation("Nope")
-    assert sim_wait.submits == []
+    assert scene.sim_calls == []
 
 
 async def test_run_dforce_simulation_submits_async_and_waits(scene, sim_wait):
@@ -224,8 +211,8 @@ async def test_run_dforce_simulation_submits_async_and_waits(scene, sim_wait):
 
 async def test_run_dforce_simulation_engine_error(scene, sim_wait):
     sim_wait.result = {"status": "completed",
-                       "result": {"error": "Operation failed (code 98)", "code": 98}}
-    with pytest.raises(ToolError, match=r"dForce simulation failed: Operation failed \(code 98\)"):
+                       "result": {"error": "no dForce-enabled nodes in the scene", "code": -1}}
+    with pytest.raises(ToolError, match="dForce simulation failed: no dForce-enabled nodes"):
         await wardrobe.daz_run_dforce_simulation()
 
 

@@ -5,8 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.17.0 or later, for the new primitives these tools use
-(node references, property search, material, keyframe and pose helpers).
+Requires dazpy 2.18.0 or later, for the new primitives these tools use
+(node references, property search, material, keyframe and pose helpers) and
+2.18.0's dForce fix.
 
 ### Added
 
@@ -385,10 +386,9 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 - `daz_run_dforce_simulation` reported every simulation as "dForce
   simulation failed: [object Object]", including successful ones (dazpy 2.17
   reads the `DzError` that `simulate()` returns as an error whenever it is
-  set). It now reads the error code, so success is reported as success and a
-  failure carries Studio's message and code; a whole-scene run with no
-  dForce-enabled node says so. Verified live on DS4 4.24 (whole scene and a
-  single outfit).
+  set). Fixed in dazpy 2.18.0, which this release requires: success is
+  reported as success, a failure carries Studio's message and code, and a
+  whole-scene run with no dForce-enabled node says so.
 - A tool that fails with an exception that isn't from dazpy (a `KeyError` or
   `ValueError` in the tool body, say) now returns a tool error naming the
   exception type and message, with the traceback on stderr, instead of a
