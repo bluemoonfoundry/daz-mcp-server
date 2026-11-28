@@ -36,6 +36,12 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   instead of queuing a second render or job. A key still being processed or
   reused with different arguments gives a clear error.
 
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
 ### Changed
 
 - `daz_fetch_artifact` downloads through the server's `/artifacts` route
@@ -231,10 +237,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   `daz_run_script_job`, which is now the only file-job tool in the compact
   profile (nine tools). Use `daz_run_script_job(script_file, parameters,
   report_file)`, or `daz_execute_file_async` in the expert profile. `expert`
-  now lists 161 tools.
+  now lists 162 tools (with `daz_preview`).
 
 ### Fixed
 
+- Camera renders (`daz_render_with_camera`, `daz_batch_render_cameras`,
+  `daz_preview`) reject an unknown camera, listing the scene's cameras.
+  `/render` silently rendered from the current camera instead.
 - `daz_observe_job(action="result")` and `daz_get_request_result` waited up
   to an hour by default, longer than most MCP clients let a tool call run, so
   the client killed the call while the job kept going. They now wait 25 s by
@@ -291,6 +300,12 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 Requires dazpy 2.16.0 or later.
 
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
 ### Changed
 
 - `daz_plan_shot`, `daz_create_storyboard`, `daz_create_camera_rig` and
@@ -336,6 +351,12 @@ Requires dazpy 2.15.0 or later.
   `dazpy.shot_library.conversation` / `dialogue_coverage` / `check_plan`;
   returns the cameras, the cut list and any continuity issues.
 
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
 ### Changed
 
 - The camera and shot tools now build their shots with `dazpy.shot_library`
@@ -380,6 +401,12 @@ Requires dazpy 2.15.0 or later.
 ## [0.8.0] - 2026-11-16
 
 First release on PyPI. Run it with `uvx daz-mcp-server`.
+
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
 
 ### Changed
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import math
 import os
 import re
@@ -13,8 +14,9 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_context
 
 from dazpy import DazRenderSettings
+from mcp.types import ImageContent, TextContent
 
-from .._mcp import mcp, _execute_render, _execute_render_batch, check_idempotency_key
+from .._mcp import mcp, _execute, _execute_render, _execute_render_batch, check_idempotency_key
 from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
 
@@ -168,8 +170,17 @@ async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
     """
     previous = None
     if params.get("camera"):
-        vc = await run_tool(lambda: get_scene().viewport_camera())
-        previous = vc.label if vc else None
+        def _cameras() -> tuple[set[str], str | None]:
+            scene = get_scene()
+            vc = scene.viewport_camera()
+            return {c.label for c in scene.camera_info()}, (vc.label if vc else None)
+
+        known, previous = await run_tool(_cameras)
+        # /render renders from the current camera when the label matches none
+        # (unlike /render/batch, which answers 400), so check here.
+        if params["camera"] not in known:
+            raise ToolError(f"Camera not found in scene: {params['camera']!r}. "
+                            f"Scene cameras: {', '.join(sorted(known)) or 'none'}")
     still_running = False
     try:
         sub = await _execute_render(params)
@@ -456,6 +467,73 @@ async def daz_render_animation(
             "renderedFromCamera": camera, "frames": sub["frames"],
             "request_id": sub["request_id"], "result": result}
 
+
+
+# ---------------------------------------------------------------------------
+# Quick preview
+# ---------------------------------------------------------------------------
+
+_PREVIEW_FILE = "daz-mcp-preview.png"
+_preview_folder_cache: dict[str, str] = {}
+
+
+async def _preview_folder() -> str:
+    """A folder on the DAZ machine that the server will serve artifacts from.
+
+    The first of the server's allowed artifact folders (the system temp
+    folder by default), else Studio's own temp folder.
+    """
+    if "folder" not in _preview_folder_cache:
+        try:
+            caps = await get_async_daz_client().capabilities()
+        except daz_exc.DazError as exc:
+            handle_dazpy_error(exc)
+        roots = (caps.get("security") or {}).get("artifact_roots") or []
+        folder = roots[0] if roots else await _execute("App.getTempPath()")
+        _preview_folder_cache["folder"] = str(folder).rstrip("/\\")
+    return _preview_folder_cache["folder"]
+
+
+@mcp.tool(tags={"default"})
+async def daz_preview(
+    camera: str | None = None,
+    width: int = 640,
+    height: int = 360,
+) -> list[Any]:
+    """See the scene: a fast viewport (OpenGL) render, returned as an image.
+
+    Takes a second or two, unlike a full Iray render, so use it to check
+    framing, poses and placement after changing the scene. Lighting and
+    materials are the viewport's approximation; render for final quality.
+
+    Args:
+        camera: Camera label to look through (default: the active render
+            camera). The viewport's own camera is restored afterwards.
+        width: Image width in pixels, 16-2048 (default 640).
+        height: Image height in pixels, 16-2048 (default 360).
+    """
+    for name, value in (("width", width), ("height", height)):
+        if not 16 <= value <= 2048:
+            raise ToolError(f"{name} must be 16-2048 pixels; got {value}")
+    path = f"{await _preview_folder()}/{_PREVIEW_FILE}"
+    params: dict[str, Any] = {"output_path": path, "width": width, "height": height,
+                              "engine": "viewport"}
+    if camera:
+        params["camera"] = camera
+    done = await _render_and_wait(params)
+    client = get_async_daz_client()
+    try:
+        listing = await client.list_artifacts(done["request_id"])
+        artifacts = [a for a in listing.get("artifacts") or [] if a.get("available")]
+        if not artifacts:
+            raise ToolError(f"DAZ Studio rendered the preview but will not serve {path}")
+        data = await client.download_artifact(done["request_id"], artifacts[0]["artifact_id"])
+    except daz_exc.DazError as exc:
+        handle_dazpy_error(exc)
+    view = f"camera {camera!r}" if camera else "the active render camera"
+    return [ImageContent(type="image", data=base64.b64encode(data).decode(),
+                         mimeType="image/png"),
+            TextContent(type="text", text=f"Viewport preview, {width}x{height}, from {view}.")]
 
 
 # ---------------------------------------------------------------------------

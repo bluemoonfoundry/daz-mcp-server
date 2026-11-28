@@ -13,6 +13,8 @@ from fastmcp.exceptions import ToolError
 from daz_mcp_server._client import set_async_daz_client, set_scene
 from daz_mcp_server.tools.render import (
     daz_render,
+    daz_preview,
+    daz_render_with_camera,
     daz_render_async,
     daz_render_with_camera_async,
     daz_batch_render_cameras_async,
@@ -845,6 +847,62 @@ async def test_daz_set_render_quality_all_presets(fake_render_settings):
 async def test_daz_set_render_quality_invalid_preset():
     with pytest.raises(ToolError, match="Unknown render quality preset"):
         await daz_set_render_quality("ultra")
+
+
+# ---------------------------------------------------------------------------
+# daz_preview and camera checks
+# ---------------------------------------------------------------------------
+
+class _Cam:
+    def __init__(self, label):
+        self.label = label
+
+
+def _scene_with_cameras(mock_scene, *labels, viewport="Perspective View"):
+    mock_scene.camera_info.return_value = [_Cam(label) for label in labels]
+    mock_scene.viewport_camera.return_value = _Cam(viewport)
+
+
+async def test_camera_render_rejects_an_unknown_camera(mock_daz, mock_scene):
+    _scene_with_cameras(mock_scene, "Cam A", "Cam B")
+    route = mock_daz.post("/render").mock(return_value=_async_submitted("rnd-x"))
+    with pytest.raises(ToolError, match="Camera not found.*'Nope'.*Cam A, Cam B"):
+        await daz_render_with_camera("Nope", output_path="C:/out.png")
+    assert not route.called
+
+
+async def test_daz_preview_renders_viewport_and_returns_the_image(mock_daz, mock_scene):
+    import base64
+    import json as _json
+    from daz_mcp_server.tools import render as render_mod
+    render_mod._preview_folder_cache.clear()
+    _scene_with_cameras(mock_scene, "Cam A")
+    mock_daz.get("/capabilities").mock(return_value=httpx.Response(200, json={
+        "security": {"artifact_roots": ["C:/Temp", "C:/Docs"]}}))
+    bodies = []
+    mock_daz.post("/render").mock(side_effect=lambda r: (
+        bodies.append(_json.loads(r.content)), _async_submitted("rnd-p"))[1])
+    mock_daz.get("/requests/rnd-p/status").mock(return_value=_status_response("rnd-p", "completed"))
+    mock_daz.get("/requests/rnd-p/result").mock(return_value=_result_response("rnd-p"))
+    mock_daz.get("/artifacts/rnd-p").mock(return_value=httpx.Response(200, json={
+        "success": True, "request_id": "rnd-p", "status": "completed", "count": 1,
+        "artifacts": [{"artifact_id": "0", "path": "C:/Temp/daz-mcp-preview.png", "url": "",
+                       "available": True, "size": 4, "content_type": "image/png",
+                       "filename": "daz-mcp-preview.png"}]}))
+    mock_daz.get("/artifacts/rnd-p/0").mock(return_value=httpx.Response(200, content=b"PNG!"))
+    image, text = await daz_preview(camera="Cam A", width=320, height=200)
+    assert bodies[0]["engine"] == "viewport"
+    assert bodies[0]["output_path"] == "C:/Temp/daz-mcp-preview.png"
+    assert (bodies[0]["width"], bodies[0]["height"], bodies[0]["camera"]) == (320, 200, "Cam A")
+    assert base64.b64decode(image.data) == b"PNG!" and image.mimeType == "image/png"
+    assert "Cam A" in text.text
+    mock_scene.set_viewport_camera.assert_called_once_with("Perspective View")
+
+
+@pytest.mark.parametrize("size", [{"width": 8}, {"height": 4096}])
+async def test_daz_preview_rejects_odd_sizes(size):
+    with pytest.raises(ToolError, match="16-2048"):
+        await daz_preview(**size)
 
 
 # ---------------------------------------------------------------------------

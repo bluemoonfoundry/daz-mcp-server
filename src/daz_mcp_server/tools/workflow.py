@@ -332,8 +332,9 @@ def daz_guide_resource(name: str) -> str:
 def daz_profiles_resource() -> str:
     """Describe the compact, desktop and expert MCP profiles."""
     return (
-        "The default compact profile exposes nine tools. Four job tools: inspect "
-        "scene, run script job, observe job, and fetch artifact. Five "
+        "The default compact profile exposes ten tools. Four job tools: inspect "
+        "scene, run script job, observe job, and fetch artifact. A quick look: "
+        "preview (a viewport render returned as an image). Five "
         "scene recipe tools: recipe validate, plan, apply, observe, and render "
         "(the declarative way to build a scene; see daz://guide/recipe and the "
         "daz://recipe/schema resource).\n\n"

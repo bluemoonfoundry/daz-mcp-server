@@ -4,7 +4,7 @@ Read this before any DAZ Studio session involving cameras, lighting, posing, or 
 
 ## MCP Surface
 
-Normal sessions use the compact MCP profile. It has nine tools.
+Normal sessions use the compact MCP profile. It has ten tools.
 
 To build a scene declaratively, use the five scene recipe tools: describe the
 scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
@@ -20,12 +20,15 @@ For anything a recipe cannot express, the four job tools form one workflow:
 4. `daz_fetch_artifact` for an image or file declared in the job manifest
    (pass `thumbnail=256` to preview a large render cheaply).
 
+After changing the scene, `daz_preview` shows it: a viewport render returned
+as an image in a second or two (pass `camera` to look through a scene camera).
+
 Use a unique JSONL report file for each submission. Keep long work file-backed;
 inline scripts do not preserve the script filename or its relative includes.
 Static DazScript reference material lives at `daz://help/{topic}`.
 
 In the `desktop` profile (`DAZ_MCP_PROFILE=desktop`, for clients such as
-Claude Desktop that cannot write files on the DAZ Studio machine) the same nine
+Claude Desktop that cannot write files on the DAZ Studio machine) the same ten
 tools are there, plus direct scripting. Use `daz_execute` for a short script
 whose result you want back, `daz_submit_script` to queue a long inline script
 as a job (observe it with `daz_observe_job`), and `daz_write_script` to have
