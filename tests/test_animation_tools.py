@@ -102,3 +102,63 @@ async def test_missing_property_and_node(scene):
         await animation.daz_set_keyframe("Genesis 9", "Nope", 0, 1.0)
     with pytest.raises(ToolError, match="Node not found"):
         await animation.daz_get_keyframes("Ghost", "XTranslate")
+
+
+# ---------------------------------------------------------------------------
+# daz_sample_figure_frames (a4m.21): /geometry/frames summarized per frame
+# ---------------------------------------------------------------------------
+
+class _FakeGeoClient:
+    def __init__(self, result=None, error=None):
+        self.calls = []
+        self.result, self.error = result, error
+
+    async def export_geometry_frames(self, frames, **kw):
+        self.calls.append((list(frames), kw))
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def _geo(frames, verts, bones=(), bone_names=()):
+    from dazpy import GeometryFrames
+    return GeometryFrames(frames=list(frames), vertices=verts, bones=list(bones),
+                          bone_names=list(bone_names))
+
+
+async def test_sample_figure_frames_summarizes_each_frame(monkeypatch):
+    geo = _geo([0, 10],
+               [[(0, 0, 0), (10, 170, 5)], [(2, -3, 1), (12, 168, 6)]],
+               bones=[[(5, 100, 0)], [(6, 101, 1)]], bone_names=["rHand"])
+    client = _FakeGeoClient(geo)
+    monkeypatch.setattr(animation, "get_async_daz_client", lambda: client)
+    r = await animation.daz_sample_figure_frames([0, 10], figure="Alice",
+                                                 bones=["rHand"], surfaces=["Hands"])
+    frames, kw = client.calls[0]
+    assert frames == [0, 10] and kw["node"] == "Alice"
+    assert kw["bones"] == ["rHand"] and kw["surfaces"] == ["Hands"]
+    assert r["figure"] == "Alice" and r["vertex_count"] == 2
+    f0, f1 = r["frames"]
+    assert f0 == {"frame": 0, "bbox": {"min": [0, 0, 0], "max": [10, 170, 5]},
+                  "lowest_y": 0, "bones": {"rHand": [5, 100, 0]}}
+    assert f1["lowest_y"] == -3 and f1["bbox"]["max"] == [12, 168, 6]
+    assert r["range"] == {"lowest_y": -3, "lowest_frame": 10}
+
+
+async def test_sample_figure_frames_rounds_and_validates(monkeypatch):
+    client = _FakeGeoClient(_geo([1], [[(0.123456, 1.987654, 2.5)]]))
+    monkeypatch.setattr(animation, "get_async_daz_client", lambda: client)
+    r = await animation.daz_sample_figure_frames([1])
+    assert r["frames"][0]["bbox"]["min"] == [0.123, 1.988, 2.5]
+    assert "bones" not in r["frames"][0]
+    for bad in ([], list(range(201))):
+        with pytest.raises(ToolError, match="frames"):
+            await animation.daz_sample_figure_frames(bad)
+
+
+async def test_sample_figure_frames_maps_server_errors(monkeypatch):
+    from dazpy.exceptions import ServerResponseError
+    err = ServerResponseError("Figure not found: Nobody", status_code=404)
+    monkeypatch.setattr(animation, "get_async_daz_client", lambda: _FakeGeoClient(error=err))
+    with pytest.raises(ToolError, match="Figure not found"):
+        await animation.daz_sample_figure_frames([0], figure="Nobody")

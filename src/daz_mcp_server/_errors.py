@@ -67,8 +67,12 @@ def handle_dazpy_error(exc: Exception) -> None:
                 "Use a new key for a different job, or resend the original arguments "
                 "to get the original request_id."
             ) from exc
+        message = str(exc)
+        detail = getattr(exc, "detail", None)
+        if detail and str(detail) not in message:
+            message = f"{message}: {detail}"  # e.g. "bone not found: rHand"
         note = incompatible_note() if exc.status_code == 404 else None
-        raise ToolError(f"{exc}\n{note}" if note else str(exc)) from exc
+        raise ToolError(f"{message}\n{note}" if note else message) from exc
     if isinstance(exc, daz_exc.DazError):
         raise ToolError(str(exc) or type(exc).__name__) from exc
     # stdout carries the MCP stdio protocol; diagnostics go to stderr only.

@@ -98,3 +98,22 @@ class TestHandleDazpyErrorExistingBehaviorUnchanged:
         """A dazpy error with no specific mapping keeps its own message."""
         with pytest.raises(ToolError, match="something odd"):
             handle_dazpy_error(daz_exc.DazError("something odd"))
+
+
+def test_server_response_error_keeps_the_servers_detail():
+    """The envelope's detail names the bad field (e.g. 'bone not found: rHand');
+    the generic message alone is useless to the model."""
+    exc = daz_exc.ServerResponseError("A field in the request has an invalid value",
+                                      status_code=400)
+    exc.error_code, exc.detail = "INVALID_FIELD", "bone not found: rHand"
+    with pytest.raises(ToolError) as ctx:
+        handle_dazpy_error(exc)
+    assert str(ctx.value) == "A field in the request has an invalid value: bone not found: rHand"
+
+
+def test_server_response_error_detail_already_in_message_is_not_repeated():
+    exc = daz_exc.ServerResponseError("Script not found: x", status_code=400)
+    exc.detail = "Script not found: x"
+    with pytest.raises(ToolError) as ctx:
+        handle_dazpy_error(exc)
+    assert str(ctx.value) == "Script not found: x"

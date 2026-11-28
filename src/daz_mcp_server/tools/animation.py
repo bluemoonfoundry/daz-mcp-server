@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from dazpy.exceptions import PropertyNotFoundError
+from dazpy.exceptions import DazError, PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
 from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
-from .._client import get_scene, run_dazpy
+from .._client import get_async_daz_client, get_scene, run_dazpy
 from .._errors import handle_dazpy_error, run_tool
 
 
@@ -306,3 +306,60 @@ async def daz_get_animation_info() -> dict[str, Any]:
         return await run_dazpy(_run)
     except Exception as e:
         handle_dazpy_error(e)
+
+
+_MAX_SAMPLE_FRAMES = 200
+
+
+def _r(point: Any) -> list[float]:
+    return [round(float(c), 3) for c in point]
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_sample_figure_frames(
+    frames: list[int],
+    figure: str | None = None,
+    bones: list[str] | None = None,
+    surfaces: list[str] | None = None,
+) -> dict[str, Any]:
+    """Sample a figure's deformed mesh across animation frames, summarized per frame.
+
+    One native call evaluates the figure at each frame (the current frame is
+    restored). Use it to check an animation without rendering: feet sinking
+    through or floating above the floor (``lowest_y``), a hand reaching a
+    target (``bones``), or where part of the body goes (``surfaces``).
+
+    Args:
+        frames: Frame numbers, 1-200.
+        figure: Figure label or name (default: the first figure).
+        bones: Bone names whose world positions to return per frame.
+        surfaces: Limit the bounding box to these surfaces' vertices
+            (e.g. ["Hands"]); default: the whole figure (base cage).
+
+    Returns:
+        ``figure``, ``vertex_count``, ``frames`` ([{frame, bbox: {min, max},
+        lowest_y, bones?}], world cm) and ``range`` ({lowest_y, lowest_frame}).
+    """
+    if not 1 <= len(frames) <= _MAX_SAMPLE_FRAMES:
+        raise ToolError(f"frames must list 1-{_MAX_SAMPLE_FRAMES} frame numbers; "
+                        f"got {len(frames)}")
+    try:
+        geo = await get_async_daz_client().export_geometry_frames(
+            frames, node=figure, bones=bones or None, surfaces=surfaces or None)
+    except DazError as exc:
+        handle_dazpy_error(exc)
+    out_frames = []
+    for i, frame in enumerate(geo.frames):
+        verts = geo.vertices[i]
+        lo = [min(v[k] for v in verts) for k in range(3)] if verts else [0.0] * 3
+        hi = [max(v[k] for v in verts) for k in range(3)] if verts else [0.0] * 3
+        entry: dict[str, Any] = {"frame": frame, "bbox": {"min": _r(lo), "max": _r(hi)},
+                                 "lowest_y": round(lo[1], 3)}
+        if geo.bone_names:
+            entry["bones"] = {name: _r(geo.bones[i][b])
+                              for b, name in enumerate(geo.bone_names)}
+        out_frames.append(entry)
+    lowest = min(out_frames, key=lambda f: f["lowest_y"])
+    return {"figure": figure or "first figure", "vertex_count": geo.num_vertices,
+            "frames": out_frames,
+            "range": {"lowest_y": lowest["lowest_y"], "lowest_frame": lowest["frame"]}}

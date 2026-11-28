@@ -49,14 +49,43 @@ except (OSError, json.JSONDecodeError):
 
 @mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_status() -> dict[str, Any]:
-    """Check DAZ Studio connectivity. Returns server status and version, plus
-    ``plugin_compatibility``: the target host:port, plugin and dazpy versions,
-    the minimum plugin version, and upgrade advice when the plugin is too old."""
+    """Check DAZ Studio connectivity and what this Studio supports.
+
+    Returns server status and version; ``plugin_compatibility`` (host:port,
+    plugin and dazpy versions, upgrade advice); and ``capabilities``: Studio
+    version, enabled ``features``, ``limits``, ``render_engines``,
+    ``companion_plugins``, ``artifact_roots`` and route counts.
+    """
+    client = get_async_daz_client()
     try:
-        status = await get_async_daz_client().status()
+        status = await client.status()
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
-    return {**status, "plugin_compatibility": _compat.summary()}
+    out = {**status, "plugin_compatibility": _compat.summary()}
+    try:
+        out["capabilities"] = _capabilities_summary(await client.capabilities())
+    except daz_exc.DazError as exc:  # older plugin without GET /capabilities
+        out["capabilities"] = None
+        out["capabilities_note"] = f"capabilities unavailable: {exc}"
+    return out
+
+
+def _capabilities_summary(caps: dict[str, Any]) -> dict[str, Any]:
+    """The parts of GET /capabilities a model can act on, without the route table."""
+    features = caps.get("features") or {}
+    engines = caps.get("render_engines") or {}
+    return {
+        "server": caps.get("server"),
+        "studio": caps.get("studio"),
+        "features": sorted(k for k, v in features.items() if v is True),
+        "limits": caps.get("limits"),
+        "render_engines": {k: engines[k] for k in ("selectable", "active_class")
+                           if k in engines},
+        "companion_plugins": caps.get("companion_plugins") or [],
+        "artifact_roots": (caps.get("security") or {}).get("artifact_roots") or [],
+        "route_count": len(caps.get("routes") or []),
+        "plugin_route_count": len(caps.get("plugin_routes") or []),
+    }
 
 
 @mcp.tool(tags={"desktop"}, annotations=DESTRUCTIVE)

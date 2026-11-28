@@ -152,3 +152,59 @@ async def test_auto_improve_adds_light_for_no_light(scene):
     assert r["fixed"] == ["Added missing light"] and r["count"] == 1
     light_type, light = scene.created[0]
     assert light_type == "distant" and light.label == "Auto Light"
+
+
+# ---------------------------------------------------------------------------
+# daz_status capabilities summary (a4m.21)
+# ---------------------------------------------------------------------------
+
+CAPS = {
+    "schema_version": 1,
+    "server": {"instance_id": "srv-1", "name": "DazScriptServer", "version": "2.17.0"},
+    "studio": {"version": "4.24", "sdk_major": 4, "qt_version": "4.8.7"},
+    "routes": [{"method": "GET", "path": "/status"}, {"method": "POST", "path": "/render"}],
+    "plugin_routes": [{"method": "POST", "path": "/x/y"}],
+    "companion_plugins": [{"name": "MotionKit", "version": "1.0"}],
+    "features": {"geometry_frames": True, "idempotency_key": True, "companion_plugins": False},
+    "limits": {"max_batch_variants": 100},
+    "security": {"artifact_roots": ["C:/Temp"], "auth_enabled": True},
+    "render_engines": {"selectable": ["viewport", "iray"], "active_class": "DzIrayRenderer"},
+    "compatibility_hash": "abc",
+}
+
+
+class _FakeStatusClient:
+    def __init__(self, caps=CAPS, caps_error=None):
+        self.caps, self.caps_error = caps, caps_error
+
+    async def status(self):
+        return {"running": True, "version": "2.17.0"}
+
+    async def capabilities(self):
+        if self.caps_error:
+            raise self.caps_error
+        return self.caps
+
+
+async def test_status_includes_capabilities_summary(monkeypatch):
+    monkeypatch.setattr(utility, "get_async_daz_client", lambda: _FakeStatusClient())
+    r = await utility.daz_status()
+    caps = r["capabilities"]
+    assert caps["studio"] == {"version": "4.24", "sdk_major": 4, "qt_version": "4.8.7"}
+    assert caps["features"] == ["geometry_frames", "idempotency_key"]
+    assert caps["render_engines"] == {"selectable": ["viewport", "iray"],
+                                      "active_class": "DzIrayRenderer"}
+    assert caps["companion_plugins"] == [{"name": "MotionKit", "version": "1.0"}]
+    assert caps["route_count"] == 2 and caps["plugin_route_count"] == 1
+    assert caps["artifact_roots"] == ["C:/Temp"]
+    assert caps["limits"] == {"max_batch_variants": 100}
+    assert "routes" not in caps  # the full route table stays out of context
+
+
+async def test_status_without_capabilities_route(monkeypatch):
+    from dazpy.exceptions import ServerResponseError
+    client = _FakeStatusClient(caps_error=ServerResponseError("Not found", status_code=404))
+    monkeypatch.setattr(utility, "get_async_daz_client", lambda: client)
+    r = await utility.daz_status()
+    assert r["running"] is True
+    assert r["capabilities"] is None and "capabilities" in r["capabilities_note"]

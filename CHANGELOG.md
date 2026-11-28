@@ -10,6 +10,16 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_sample_figure_frames(frames, figure, bones, surfaces)` (`animation`
+  domain): evaluates a figure at up to 200 frames in one native call
+  (`/geometry/frames`) and returns per frame the world bounding box, the
+  lowest point and any requested bone positions, so an agent can check an
+  animation (feet through the floor, a hand reaching a target) without
+  rendering. Expert now lists 170 tools.
+- `daz_status` adds `capabilities`: a summary of the server's
+  `GET /capabilities` (Studio version, enabled features, limits, render
+  engines, companion plugins, artifact folders, route counts). `null` with a
+  note on plugins that predate the route.
 - `daz_undo(steps=1, redo=False)` (desktop profile and up, `scene` domain):
   steps DAZ Studio's undo stack back or forward up to 50 steps and returns
   the captions it stepped over plus what Edit > Undo / Redo would show next;
@@ -322,6 +332,9 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- Server errors keep the server's `detail`: a bad request now reads
+  "A field in the request has an invalid value: bone not found: rHand"
+  instead of only the generic first half.
 - `daz_run_dforce_simulation` reported every simulation as "dForce
   simulation failed: [object Object]", including successful ones (dazpy 2.17
   reads the `DzError` that `simulate()` returns as an error whenever it is

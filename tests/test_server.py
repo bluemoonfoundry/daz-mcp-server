@@ -133,9 +133,12 @@ async def test_daz_status_ok(mock_daz):
     mock_daz.get("/status").mock(
         return_value=httpx.Response(200, json={"running": True, "version": dazpy.__version__})
     )
+    mock_daz.get("/capabilities").mock(  # an older plugin without the route
+        return_value=httpx.Response(404, json={"success": False, "error": "Not found"}))
     result = await daz_status()
     assert result["running"] is True
     assert result["version"] == dazpy.__version__
+    assert result["capabilities"] is None
 
 
 async def test_daz_status_connect_error(mock_daz):
