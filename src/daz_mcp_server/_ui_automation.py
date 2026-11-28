@@ -347,27 +347,59 @@ def _set_qt_edit(win, auto_id: str, text: str) -> None:
         raise ToolError(f"Failed to set dialog field {auto_id!r} (got {actual!r}, expected {text!r}).")
 
 
-def _select_qt_combo_value(win, auto_id: str, text: str, max_steps: int = 20) -> None:
-    """Pick ``text`` in a read-only Qt combo (the Asset Directory field).
+_COMBO_MENU_ITEM_ID = "App.ComboEditPopupMenu.QAction"
 
-    Confirmed live: its inner Edit rejects ``SetValue`` (COMError
-    ``0x80131509``, invalid operation), so step through the entries with the
-    arrow keys instead until the value matches.
+
+def _same_path(a: str, b: str) -> bool:
+    return Path(a).resolve() == Path(b).resolve()
+
+
+def _combo_menu_items(pid: int) -> list:
+    """Menu items of an open DzComboEdit popup (a separate top-level window)."""
+    from pywinauto import Desktop  # pylint: disable=import-outside-toplevel
+    items = []
+    for w in Desktop(backend="uia").windows(process=pid):
+        items += [it for it in w.descendants(control_type="MenuItem")
+                  if it.element_info.automation_id == _COMBO_MENU_ITEM_ID]
+    return items
+
+
+def _select_qt_combo_value(win, auto_id: str, text: str, max_steps: int = 20) -> None:
+    """Pick ``text`` in a DzComboEdit (the Asset Directory field).
+
+    Its inner Edit rejects ``SetValue`` and, on DS 6.26, ignores arrow keys
+    (verified live), but its ``ComboEditMenuBtn`` opens a popup menu with one
+    item per content directory, named by its path: invoke the matching item.
+    Builds without the menu button fall back to stepping with the arrow keys
+    (confirmed on DS 6.25).
     """
     edit = win.child_window(auto_id=auto_id, control_type="Edit")
-
-    def same(value: str) -> bool:
-        return Path(value).resolve() == Path(text).resolve()
-
-    if same(edit.get_value()):
+    if _same_path(edit.get_value(), text):
         return
+    menu_btn = win.child_window(
+        auto_id=auto_id.replace(".ComboEditInputLEdit", ".ComboEditMenuBtn"), control_type="Button")
+    if menu_btn.exists(timeout=1):
+        menu_btn.invoke()
+        time.sleep(0.5)
+        items = _combo_menu_items(find_daz_studio_pid())
+        hit = next((it for it in items if _same_path(it.element_info.name, text)), None)
+        if hit is None:
+            send_keys("{ESC}")
+            raise ToolError(f"{text!r} is not in the dialog's Asset Directory list: "
+                            f"{[it.element_info.name for it in items]}")
+        hit.invoke()
+        time.sleep(0.3)
+        if _same_path(edit.get_value(), text):
+            return
+        raise ToolError(f"Picked {text!r} in the Asset Directory menu, but the field "
+                        f"shows {edit.get_value()!r}.")
     for key in ("{DOWN}", "{UP}"):
         win.set_focus()
         edit.set_focus()
         for _ in range(max_steps):
             send_keys(key)
             time.sleep(0.15)
-            if same(edit.get_value()):
+            if _same_path(edit.get_value(), text):
                 return
     raise ToolError(f"Could not select {text!r} in the dialog's Asset Directory list.")
 
@@ -391,19 +423,66 @@ def _anchor_top_row(win, attempts: int = 3) -> None:
             return
 
 
+def _focused_element():
+    """The element with keyboard focus, as a pywinauto UIA wrapper."""
+    # pylint: disable=import-outside-toplevel
+    from pywinauto.controls.uiawrapper import UIAWrapper
+    from pywinauto.uia_defines import IUIA
+    from pywinauto.uia_element_info import UIAElementInfo
+    return UIAWrapper(UIAElementInfo(IUIA().iuia.GetFocusedElement()))
+
+
+def _walk_and_tick(wanted: list[set[str]], focused: Callable[[], object],
+                   press: Callable[[str], None], max_rows: int = 5000) -> list[str]:
+    """Walk the focused tree row by row with Down, ticking the leaf rows whose
+    text is in one of ``wanted`` with Space, and verifying each tick.
+
+    The dialog's tree reports only the rows on screen to UI Automation
+    (verified live on DS 6.26: a 100-morph outfit listed 9 rows), so rows are
+    read from keyboard focus as the walk reaches them instead of from
+    ``descendants()``. Stops when every target is ticked; raises when Down no
+    longer moves (the end of the tree) with targets left.
+    """
+    remaining = [set(w) for w in wanted]
+    ticked: list[str] = []
+    rows = 0
+    last_id = None
+    for _ in range(max_rows):
+        item = focused()
+        row_id = tuple(item.element_info.runtime_id or ())
+        if row_id == last_id:
+            break  # Down did not move: end of the tree
+        last_id = row_id
+        rows += 1
+        name = item.window_text()
+        hit = next((w for w in remaining if name in w), None)
+        if hit is not None and not item.children(control_type="TreeItem"):
+            if item.iface_toggle.CurrentToggleState != 1:
+                press("{SPACE}")
+                time.sleep(0.15)
+                if item.iface_toggle.CurrentToggleState != 1:
+                    raise ToolError(f"Could not tick {name!r} in the Modifier Asset(s) dialog.")
+            ticked.append(name)
+            remaining.remove(hit)
+            if not remaining:
+                return ticked
+        press("{DOWN}")
+        time.sleep(0.05)
+    raise ToolError(
+        f"Morph(s) {[sorted(w) for w in remaining]} not found among the {rows} rows of "
+        "the Modifier Asset(s) dialog."
+    )
+
+
 def _tick_modifier_tree_items(win, wanted: list[set[str]]) -> list[str]:
     """Check exactly the leaf rows matching ``wanted`` in the dialog's
     property tree (``Node > property group > morph``, everything unchecked
     by default). Returns the row texts that were ticked.
 
     Confirmed live: UIA ``Expand()``/``Toggle()`` are silent no-ops on this
-    custom Qt tree, a double-click does not expand it, and a second click on
-    the expander arrow collapses it again. What works is keyboard input with
-    the dialog focused: select the top row, ``*`` (numpad multiply = Qt
-    "expand all descendants"), then ``Down`` to each target row and
-    ``Space`` to toggle its checkbox. Pure keyboard navigation also works
-    for rows scrolled out of view, which mouse clicks would not. The
-    ``TreeItem`` toggle state *is* readable, so the result is verified.
+    custom Qt tree; keyboard input works. Select the top row, ``*`` (numpad
+    multiply = Qt "expand all descendants"), then walk the rows with Down
+    and toggle targets with Space (see ``_walk_and_tick``).
     """
     items = win.descendants(control_type="TreeItem")
     if not items:
@@ -414,39 +493,11 @@ def _tick_modifier_tree_items(win, wanted: list[set[str]]) -> list[str]:
         _anchor_top_row(win)
         send_keys("{VK_MULTIPLY}")
         time.sleep(0.8)
-        items = win.descendants(control_type="TreeItem")
-        if len(items) > 1:
+        if len(win.descendants(control_type="TreeItem")) > 1:
             break
-    leaves = [i for i, it in enumerate(items) if not it.children(control_type="TreeItem")]
-    texts = [it.window_text() for it in items]
-    targets: list[int] = []
-    for names in wanted:
-        hit = next((i for i in leaves if texts[i] in names), None)
-        if hit is None:
-            raise ToolError(
-                f"Morph {sorted(names)} not listed in the Modifier Asset(s) dialog. "
-                f"Rows shown: {texts}"
-            )
-        targets.append(hit)
-
-    # Re-anchor right before navigating so Down counts from the top row.
+    # Re-anchor right before walking so the walk starts at the top row.
     _anchor_top_row(win)
-    current = 0
-    for idx in sorted(set(targets)):
-        send_keys("{DOWN}" * (idx - current))
-        send_keys("{SPACE}")
-        current = idx
-        time.sleep(0.15)
-    time.sleep(0.4)
-
-    wrong = []
-    for i in leaves:
-        state = items[i].iface_toggle.CurrentToggleState
-        if (state == 1) != (i in targets):
-            wrong.append(f"{texts[i]}={state}")
-    if wrong:
-        raise ToolError(f"Checkbox state in the Modifier Asset(s) dialog did not end up as requested: {wrong}")
-    return [texts[i] for i in sorted(set(targets))]
+    return _walk_and_tick(wanted, _focused_element, send_keys)
 
 
 def drive_modifier_asset_save(

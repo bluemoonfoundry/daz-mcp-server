@@ -112,3 +112,149 @@ def test_failure_closes_the_dialog_instead_of_leaving_it_open(env):
         u.drive_geometry_shell_create(5)
     assert env.posted.count((42, KEYDOWN)) == 3
     assert env.posted[-1] == (42, CLOSE)  # WM_CLOSE = Qt reject()
+
+
+# ---------------------------------------------------------------------------
+# Modifier Asset(s) tree walk (p7j): rows off screen are reached by keyboard
+# ---------------------------------------------------------------------------
+
+class FakeRow:
+    def __init__(self, tree, index):
+        self.tree, self.index = tree, index
+        name, leaf = tree.rows[index]
+        self.name, self.leaf = name, leaf
+        self.element_info = SimpleNamespace(runtime_id=(7, index))
+
+    def window_text(self):
+        return self.name
+
+    def children(self, control_type=None):
+        return [] if self.leaf else ["child"]
+
+    @property
+    def iface_toggle(self):
+        return SimpleNamespace(CurrentToggleState=1 if self.index in self.tree.ticked else 0)
+
+
+class FakeTree:
+    """A focused tree: Down moves focus (stops at the end), Space toggles."""
+
+    def __init__(self, rows, broken_space=False):
+        self.rows, self.pos, self.ticked = rows, 0, set()
+        self.broken_space = broken_space
+
+    def focused(self):
+        return FakeRow(self, self.pos)
+
+    def press(self, key):
+        if key == "{DOWN}":
+            self.pos = min(self.pos + 1, len(self.rows) - 1)
+        elif key == "{SPACE}" and not self.broken_space:
+            self.ticked ^= {self.pos}
+
+
+ROWS = [("Lala Daxiushan", False), ("Actor", False), ("Chest", False),
+        ("body_bs_BreastsLarge", True)] + [(f"m{i}", True) for i in range(200)] + [
+        ("Shoulders", False), ("Shoulder Reveal", True), ("Shoulder Reveal L", True)]
+
+
+def test_walk_reaches_rows_far_below_the_visible_ones(monkeypatch):
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    tree = FakeTree(ROWS)
+    ticked = u._walk_and_tick([{"Shoulder Reveal", "ShoulderReveal"}], tree.focused, tree.press)
+    assert ticked == ["Shoulder Reveal"]
+    assert tree.ticked == {ROWS.index(("Shoulder Reveal", True))}
+
+
+def test_walk_ticks_several_and_skips_group_rows(monkeypatch):
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    rows = [("Shoulder Reveal", False), ("Shoulder Reveal", True), ("m1", True)]
+    tree = FakeTree(rows)
+    assert u._walk_and_tick([{"m1"}, {"Shoulder Reveal"}], tree.focused, tree.press) == [
+        "Shoulder Reveal", "m1"]
+    assert tree.ticked == {1, 2}  # the group row of the same name is not ticked
+
+
+def test_walk_reports_missing_morph_at_end_of_tree(monkeypatch):
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    tree = FakeTree(ROWS)
+    with pytest.raises(ToolError, match=r"NoSuch.*not found among the 207 rows"):
+        u._walk_and_tick([{"NoSuch"}], tree.focused, tree.press)
+
+
+def test_walk_raises_when_space_does_not_tick(monkeypatch):
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    tree = FakeTree(ROWS, broken_space=True)
+    with pytest.raises(ToolError, match="Could not tick"):
+        u._walk_and_tick([{"m3"}], tree.focused, tree.press)
+
+
+# ---------------------------------------------------------------------------
+# Asset Directory combo (p7j): picked from the ComboEditMenuBtn popup menu
+# ---------------------------------------------------------------------------
+
+class FakeEdit:
+    def __init__(self, value):
+        self.value = value
+
+    def get_value(self):
+        return self.value
+
+    def set_focus(self):
+        pass
+
+
+class FakeMenuItem:
+    def __init__(self, path, edit):
+        self.element_info = SimpleNamespace(name=path, automation_id=u._COMBO_MENU_ITEM_ID)
+        self.edit = edit
+
+    def invoke(self):
+        self.edit.value = self.element_info.name
+
+
+class FakeComboWin:
+    def __init__(self, value, menu_button=True):
+        self.edit = FakeEdit(value)
+        self.menu_btn = SimpleNamespace(exists=lambda timeout=0: menu_button,
+                                        invoke=lambda: None)
+
+    def child_window(self, auto_id, control_type):
+        return self.edit if control_type == "Edit" else self.menu_btn
+
+    def set_focus(self):
+        pass
+
+
+DIRS = ["C:/Lib", "X:/DAZ Libraries/Project", "X:/DAZ Libraries/Manual"]
+EDIT_ID = u._MODIFIER_ASSET_DIR_EDIT
+
+
+@pytest.fixture
+def combo(monkeypatch):
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    monkeypatch.setattr(u, "find_daz_studio_pid", lambda: 1)
+    keys = []
+    monkeypatch.setattr(u, "send_keys", keys.append, raising=False)
+    return keys
+
+
+def test_combo_picks_the_directory_from_the_popup_menu(combo, monkeypatch):
+    win = FakeComboWin("X:/DAZ Libraries/Project")
+    monkeypatch.setattr(u, "_combo_menu_items", lambda pid: [FakeMenuItem(d, win.edit) for d in DIRS])
+    u._select_qt_combo_value(win, EDIT_ID, "X:/DAZ Libraries/Manual")
+    assert win.edit.value == "X:/DAZ Libraries/Manual" and combo == []
+
+
+def test_combo_unknown_directory_closes_the_menu_and_lists_choices(combo, monkeypatch):
+    win = FakeComboWin("X:/DAZ Libraries/Project")
+    monkeypatch.setattr(u, "_combo_menu_items", lambda pid: [FakeMenuItem(d, win.edit) for d in DIRS])
+    with pytest.raises(ToolError, match="not in the dialog's Asset Directory list"):
+        u._select_qt_combo_value(win, EDIT_ID, "D:/Elsewhere")
+    assert combo == ["{ESC}"]
+
+
+def test_combo_already_selected_does_nothing(combo, monkeypatch):
+    win = FakeComboWin("X:/DAZ Libraries/Manual")
+    monkeypatch.setattr(u, "_combo_menu_items", lambda pid: pytest.fail("menu opened"))
+    u._select_qt_combo_value(win, EDIT_ID, "X:/DAZ Libraries/Manual")

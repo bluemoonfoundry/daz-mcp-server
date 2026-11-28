@@ -16,7 +16,12 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   (Bug-Katalog #37), so it drives the Modifier Asset(s) dialog by UI
   Automation and keyboard, checks the morph names first, cancels the dialog
   on any failure and verifies the written files. Harvested from the
-  BlackByteDE fork (6728ebb). Expert now lists 171 tools.
+  BlackByteDE fork (6728ebb) and fixed for DS 6.26, where the dialog's tree
+  reports only the rows on screen (rows are now reached by walking the tree
+  with the keyboard) and the Asset Directory field ignores arrow keys (now
+  picked from its menu button). DAZ Studio 6 only: refuses on DS4, whose
+  Qt 4 dialogs UI Automation cannot drive. Verified live on DS 6.26 with a
+  100-morph outfit. Expert now lists 171 tools.
 - MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
   `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
   the tools to use and a scene recipe skeleton built from its arguments
