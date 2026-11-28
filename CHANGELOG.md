@@ -10,6 +10,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_save_modifier_asset` (`content` domain, Windows only): saves named
+  morphs of a node as Content-Library Modifier Assets (`.dsf`), so they load
+  with the item in every scene. Studio's script API writes nothing for this
+  (Bug-Katalog #37), so it drives the Modifier Asset(s) dialog by UI
+  Automation and keyboard, checks the morph names first, cancels the dialog
+  on any failure and verifies the written files. Harvested from the
+  BlackByteDE fork (6728ebb). Expert now lists 171 tools.
 - MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
   `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
   the tools to use and a scene recipe skeleton built from its arguments

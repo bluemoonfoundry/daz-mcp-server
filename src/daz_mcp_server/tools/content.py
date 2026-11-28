@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json as _json
 import os
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -12,10 +13,11 @@ from dazpy.exceptions import DazError
 from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, READ_ONLY
-from .._mcp import mcp, _execute_by_id_async
+from .._mcp import mcp, _execute_by_id, _execute_by_id_async
 from .._client import get_content_browser_client, get_scene, CONTENT_BROWSER_URL
 from .._errors import run_tool
 from .. import _ui_automation
+from .render import daz_wait_for_request
 
 
 # ---------------------------------------------------------------------------
@@ -293,63 +295,33 @@ async def daz_save_prop_asset(
 ) -> dict[str, Any]:
     """Save a node as a reusable Content-Library Prop/Figure Support Asset (.duf).
 
-    Headless equivalent of **File > Save As > Support Asset > Prop Asset** (or
-    "Figure Asset" for a rigged node), via ``DzNodeSupportAssetFilter``. Writes
-    two things: the ``.duf`` preset at ``output_path``, and the actual geometry/
-    UV/rigging data under ``<content dir>/data/<vendor>/<product>/<item>/...``.
-    Once saved, the asset shows up like any other library prop and can be
-    reloaded with ``daz_load_file`` or dragged from Smart Content/Content Library.
+    Silent equivalent of File > Save As > Support Asset > Prop (or Figure)
+    Asset via ``DzNodeSupportAssetFilter``: writes the ``.duf`` at
+    ``output_path`` and the geometry/UV/rigging data under
+    ``<content dir>/data/<vendor>/<product>/<item>/``. The asset then loads
+    like any library prop (daz_load_file). No thumbnail is written. For a
+    fit-to-figure Wearable Preset use daz_save_wearable_preset.
 
     Args:
-        node_label: Display label, internal name, elementID, or ``Parent/Label``
-            of the node to save.
-        output_path: Absolute path for the ``.duf`` file. **Must be inside one of
-            the DAZ Studio instance's configured content directories** (e.g.
-            under "My Library" or a shared content root) — the tool resolves
-            which content directory it belongs to and errors with the list of
-            configured directories if it isn't inside any of them.
-        vendor_name: Vendor/author name embedded in the asset metadata (default
-            "Author").
-        product_name: Product name embedded in the asset metadata (default
-            "Product").
-        item_name: Item name embedded in the asset metadata. Defaults to
-            ``node_label`` if omitted.
-        category: Content-Library category path to tag the asset with (e.g.
-            "Props/Furniture").
-        compatibility_base: Figure/base this asset declares compatibility with
-            (e.g. "Genesis 9").
-        compatible_with: Additional compatible-figure declaration string.
-        smart_parent: Enable Smart Parent behavior when the asset is applied.
-        write_geometry: Include geometry data (default plugin behavior if
-            omitted — normally on).
-        write_parameters: Include parameter/morph definitions (default plugin
-            behavior if omitted — normally on).
-        write_uvs: Include UV set definitions (default plugin behavior if
-            omitted — normally on).
-        force_unique_ids: Force regeneration of unique asset IDs instead of
-            reusing existing ones.
-        compress_output: Compress the written ``.duf``/``.dsf`` files (default
-            plugin behavior if omitted — normally on).
+        node_label: Label, name, elementID or Parent/Label of the node.
+        output_path: Absolute ``.duf`` path inside one of Studio's configured
+            content directories (the error lists them otherwise).
+        vendor_name: Asset vendor (default "Author").
+        product_name: Asset product (default "Product").
+        item_name: Asset item name (default: node_label).
+        category: Content-Library category, e.g. "Props/Furniture".
+        compatibility_base: Figure the asset declares compatibility with.
+        compatible_with: Extra compatible-figure declaration.
+        smart_parent: Enable Smart Parent when the asset is applied.
+        write_geometry: Include geometry (plugin default: on).
+        write_parameters: Include parameter/morph definitions (default: on).
+        write_uvs: Include UV sets (default: on).
+        force_unique_ids: Regenerate unique asset IDs.
+        compress_output: Compress the written files (default: on).
 
     Returns:
-        Dict with success, node, outputPath, baseDataPath (the resolved content
-        directory), vendorName, productName, itemName.
-
-    Notes:
-        - Live-verified: writes correct ``.duf`` + ``data/.../*.dsf`` files,
-          fully silent (no dialog), confirmed round-trip-loadable via
-          ``daz_load_file``.
-        - Does **not** generate a thumbnail image — Daz's Content Library pane
-          generates one lazily the first time it browses the folder, or you can
-          render/place one yourself as ``<output_path>.png`` next to the .duf.
-        - For a "Wearable Preset" (auto-fit-to-figure behavior when dragged
-          from Smart Content, like a clothing/hair outfit), the underlying
-          ``DzWearablesAssetFilter`` was investigated but not solved — its
-          ``doSave()`` reproducibly failed with a generic error code across
-          several configurations (asset-backed vs. ad-hoc geometry, with/
-          without a parent node, various ``NodeNames``/``MaterialNames``
-          settings). Use this Prop Asset tool instead; it covers the
-          "Support Asset" half of the original request.
+        ``success``, ``node``, ``outputPath``, ``baseDataPath``, ``vendorName``,
+        ``productName``, ``itemName``.
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -433,3 +405,118 @@ async def daz_save_wearable_preset(
     return await asyncio.to_thread(
         _ui_automation.drive_wearable_preset_save, output_path, dialog_timeout
     )
+
+
+def _find_saved_modifier_files(
+    base_data_path: str, vendor_name: str, product_name: str, morphs: list[dict], since: float,
+) -> dict[str, str]:
+    """Locate the ``.dsf`` written for each morph, newer than ``since``.
+
+    DAZ Studio writes ``<base>/data/<asset vendor>/<asset product>/<item>/
+    Morphs/<vendor>/<product>/<morph>.dsf``; the first three folders come from
+    the *node's* own asset, not from the dialog, so they are globbed.
+    """
+    data_dir = Path(base_data_path) / "data"
+    found: dict[str, str] = {}
+    for m in morphs:
+        for stem in dict.fromkeys((m["name"], m["label"])):
+            pattern = f"*/*/*/Morphs/{vendor_name}/{product_name}/{stem}.dsf"
+            hits = [p for p in data_dir.glob(pattern) if p.stat().st_mtime >= since]
+            if hits:
+                found[m["name"]] = str(max(hits, key=lambda p: p.stat().st_mtime))
+                break
+    return found
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_save_modifier_asset(
+    node_label: str,
+    morph_names: list[str],
+    vendor_name: str,
+    product_name: str,
+    base_data_path: str | None = None,
+    dialog_timeout: float = 30.0,
+) -> dict[str, Any]:
+    """Save named morphs of a node as Content-Library Modifier Assets (.dsf).
+
+    File > Save As > Support Asset > Modifier Asset(s) with exactly
+    ``morph_names`` ticked: the morphs then load with the item in every scene
+    (e.g. a morph made with daz_load_morph_pro on clothing). The script API
+    writes nothing (Bug-Katalog #37), so this drives the dialog by UI
+    Automation and keyboard: Windows only, same machine as DAZ Studio, an
+    unlocked desktop, and Studio comes to the foreground briefly (don't type
+    meanwhile). The node must be backed by a saved Figure/Prop Asset
+    (daz_save_prop_asset), else Studio refuses and the error says so.
+    Overwrites existing .dsf files of the same name.
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of the node.
+        morph_names: Internal names or labels of the morphs to save.
+        vendor_name: Folder Morphs/<vendor>/.
+        product_name: Folder Morphs/<vendor>/<product>/.
+        base_data_path: A configured content directory (default: the dialog's).
+        dialog_timeout: Seconds to wait for the dialog (default 30).
+
+    Returns:
+        ``success``, ``node``, ``baseDataPath``, ``vendorName``,
+        ``productName``, ``morphs`` (ticked rows) and ``files`` (morph -> .dsf).
+    """
+    _ui_automation.require_interactive_desktop()
+    if not morph_names:
+        raise ToolError("morph_names must list at least one morph to save.")
+
+    pre = await _execute_by_id(
+        "vangard-modifier-asset-preflight",
+        {"nodeLabel": node_label, "morphNames": morph_names},
+    )
+    if pre["missing"]:
+        available = [a["name"] for a in pre["available"]]
+        raise ToolError(
+            f"Morph(s) {pre['missing']} not found on '{pre['node']}'. Available: {available}"
+        )
+    if base_data_path is not None:
+        norm = os.path.normcase(os.path.normpath(base_data_path))
+        dirs = pre["contentDirectories"]
+        match = next((d for d in dirs if os.path.normcase(os.path.normpath(d)) == norm), None)
+        if match is None:
+            raise ToolError(
+                f"base_data_path {base_data_path!r} is not a configured content directory: {dirs}"
+            )
+        base_data_path = match
+
+    started = time.time() - 2.0
+    # Stays a registered script: DzModifierAssetFilterAction opens a modal dialog
+    # that only UI automation (below) can drive.
+    submitted = await _execute_by_id_async(
+        "vangard-trigger-modifier-asset-save", {"nodeLabel": node_label}
+    )
+    ui = await asyncio.to_thread(
+        _ui_automation.drive_modifier_asset_save,
+        pre["morphs"], vendor_name, product_name, base_data_path, dialog_timeout,
+    )
+    await daz_wait_for_request(submitted["request_id"], poll_interval_seconds=0.5,
+                               timeout_seconds=dialog_timeout + 30)
+
+    # DAZ finishes writing shortly after the dialog closes: poll briefly.
+    deadline = time.monotonic() + min(dialog_timeout, 10.0)
+    files = _find_saved_modifier_files(ui["baseDataPath"], vendor_name, product_name,
+                                       pre["morphs"], started)
+    while len(files) < len(pre["morphs"]) and time.monotonic() < deadline:
+        await asyncio.sleep(0.3)
+        files = _find_saved_modifier_files(ui["baseDataPath"], vendor_name, product_name,
+                                           pre["morphs"], started)
+    missing_files = [m["name"] for m in pre["morphs"] if m["name"] not in files]
+    if missing_files:
+        raise ToolError(
+            f"Dialog accepted, but no new .dsf found for {missing_files} under "
+            f"{ui['baseDataPath']}/data/*/*/*/Morphs/{vendor_name}/{product_name}/"
+        )
+    return {
+        "success": True,
+        "node": pre["node"],
+        "baseDataPath": ui["baseDataPath"],
+        "vendorName": vendor_name,
+        "productName": product_name,
+        "morphs": ui["ticked"],
+        "files": files,
+    }

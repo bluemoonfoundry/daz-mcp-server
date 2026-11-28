@@ -32,6 +32,11 @@ Use these for 5-10x speedup when changing 3+ items:
   Wearable(s) Preset — headless-*ish* equivalent of File > Save As > Wearable(s) Preset,
   driven via Windows UI Automation since the script API reproducibly fails (Windows-only,
   requires `pywinauto`; see daz://guide/dazscript's "Wearable Preset" section).
+- `daz_save_modifier_asset`: Save named morphs of a node (e.g. one made with
+  `daz_load_morph_pro` on clothing) as Modifier Assets (`Morphs/<vendor>/<product>/*.dsf`)
+  so they load with the item everywhere. Drives the Modifier Asset(s) dialog with UI
+  Automation *and keyboard*: Windows-only, unlocked desktop, Studio comes to the
+  foreground briefly. The node must be backed by a saved asset (`daz_save_prop_asset`).
 
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.
