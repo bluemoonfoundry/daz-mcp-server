@@ -9,6 +9,16 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 (node references, property search, material, keyframe and pose helpers) and
 2.18.0's dForce fix.
 
+### Changed
+
+- `DAZ_TIMEOUT` now defaults to 45 s, above the plugin's 30 s main-thread queue
+  timeout, so a call stuck behind a running script gets the plugin's
+  `STUDIO_BUSY` answer instead of a bare timeout. The timeout error now says
+  the script may still be running in DAZ Studio (or waiting on a dialog) and
+  to wait rather than retry with other tools; the busy error says other tools
+  will get the same answer. In a live session a model lost 220 s retrying
+  other tools behind one stuck script. (daz-mcp-server-zpb)
+
 ### Added
 
 - `daz_get_performance_stats` is now in the compact profile and reports where a

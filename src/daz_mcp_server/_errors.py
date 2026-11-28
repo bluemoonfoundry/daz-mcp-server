@@ -35,8 +35,12 @@ def handle_dazpy_error(exc: Exception) -> None:
         ) from exc
     if isinstance(exc, daz_exc.TimeoutError):
         raise ToolError(
-            f"Request timed out after {DAZ_TIMEOUT}s. "
-            "Increase the timeout by setting the DAZ_TIMEOUT environment variable."
+            f"No answer from DAZ Studio within {DAZ_TIMEOUT:g}s. If this call ran a "
+            "script, it may still be running in DAZ Studio (or waiting on a dialog "
+            "there), and Studio answers nothing else until it finishes. Don't retry "
+            "with other DAZ tools: wait, and check daz_status (its script_running_ms "
+            "shows a script still running) if you have it. Run long work as a job "
+            "(daz_submit_script, daz_run_script_job), or raise DAZ_TIMEOUT."
         ) from exc
     if isinstance(exc, daz_exc.AuthenticationError):
         source = (
@@ -50,7 +54,8 @@ def handle_dazpy_error(exc: Exception) -> None:
         raise ToolError(str(exc)) from exc
     if isinstance(exc, daz_exc.DazBusyError):
         raise ToolError(
-            f"DAZ Studio is busy ({exc.reason}). Try again in a few seconds."
+            f"DAZ Studio is busy: {exc.reason}. Wait a few seconds and retry; other "
+            "DAZ tools get the same answer until Studio is free."
         ) from exc
     if isinstance(exc, (daz_exc.ScriptRuntimeError, daz_exc.ScriptSyntaxError)):
         raise ToolError(exc.diagnostic) from exc

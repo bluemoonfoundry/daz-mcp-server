@@ -30,7 +30,10 @@ _T = TypeVar("_T")
 
 DAZ_HOST: str = os.environ.get("DAZ_HOST", "localhost")
 DAZ_PORT: int = int(os.environ.get("DAZ_PORT", "18811"))
-DAZ_TIMEOUT: float = float(os.environ.get("DAZ_TIMEOUT", "30.0"))
+# Above the plugin's default 30 s main-thread queue timeout, so a request stuck
+# behind a running script gets the server's 503 STUDIO_BUSY (which says why)
+# before this client gives up with a bare timeout (daz-mcp-server-zpb).
+DAZ_TIMEOUT: float = float(os.environ.get("DAZ_TIMEOUT", "45.0"))
 
 CONTENT_BROWSER_URL: str = os.environ.get("DAZ_CONTENT_BROWSER_URL", "http://localhost:8080")
 

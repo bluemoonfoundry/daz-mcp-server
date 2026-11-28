@@ -27,7 +27,7 @@ class TestHandleDazpyErrorBusy:
         message = str(ctx.value)
         assert "DAZ Studio is busy" in message
         assert "DAZ Studio is currently loading a scene" in message
-        assert "Try again in a few seconds" in message
+        assert "Wait a few seconds and retry" in message
 
     def test_concurrency_limit_error_maps_to_tool_error_with_reason(self):
         """429 CONCURRENT_LIMIT_EXCEEDED also maps through the busy-error path."""

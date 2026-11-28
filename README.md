@@ -131,7 +131,7 @@ Configure the server via environment variables:
 |----------|---------|-------------|
 | `DAZ_HOST` | `localhost` | DazScriptServer hostname |
 | `DAZ_PORT` | `18811` | DazScriptServer port |
-| `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
+| `DAZ_TIMEOUT` | `45.0` | Request timeout in seconds; keep it above the plugin's main-thread queue timeout (30 s by default) so a busy Studio answers `STUDIO_BUSY` before the client gives up |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
 | `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 171 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |

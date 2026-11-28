@@ -42,8 +42,10 @@ ERROR_HINTS: list[tuple[re.Pattern[str], str]] = [
      "The API token doesn't match. Set DAZ_API_TOKEN, or check the token file "
      "named in the error against the one in the DazScriptServer pane."),
     (re.compile(r"timed out|timeout", re.I),
-     "The call took longer than DAZ_TIMEOUT. Long renders and simulations should "
-     "run as async jobs (daz_run_script_job, daz_render(wait=False)) and be polled."),
+     "The call took longer than DAZ_TIMEOUT. A script may still be running in DAZ "
+     "Studio and blocking it: wait rather than calling other tools. Long renders "
+     "and simulations should run as async jobs (daz_run_script_job, "
+     "daz_render(wait=False)) and be polled."),
     (re.compile(r"busy|rate limit|too many|429|503", re.I),
      "The server is busy or rate-limited. Wait a few seconds and retry, or raise "
      "the limits in the DazScriptServer pane."),

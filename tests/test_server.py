@@ -1350,3 +1350,32 @@ async def test_deprecated_aliases_name_their_replacement():
         desc = tools[name].description
         assert desc.startswith("Deprecated, removed in 0.12.0"), name
         assert replacement in desc, name
+
+
+async def test_daz_execute_timeout_says_studio_may_still_be_busy(mock_daz):
+    mock_daz.post("/execute").mock(side_effect=httpx.ReadTimeout("timed out"))
+    with pytest.raises(ToolError) as info:
+        await daz_execute(script="while(true){}")
+    message = str(info.value)
+    assert "may still be running" in message
+    assert "Don't retry" in message
+    assert "script_running_ms" in message
+
+
+async def test_daz_execute_busy_passes_the_server_reason_through(mock_daz):
+    reason = ("a script has been running on DAZ Studio's main thread for 42 s "
+              "(it may be long-running, or waiting on a dialog in DAZ Studio)")
+    mock_daz.post("/execute").mock(return_value=httpx.Response(
+        503, headers={"Retry-After": "2"},
+        json={"success": False, "error_code": "STUDIO_BUSY", "error": "DAZ Studio is busy",
+              "detail": reason, "retryable": True}))
+    with pytest.raises(ToolError) as info:
+        await daz_execute(script="return 1;")
+    assert "42 s" in str(info.value)
+    assert "other DAZ tools get the same answer" in str(info.value)
+
+
+def test_client_timeout_stays_above_the_plugin_queue_timeout():
+    from daz_mcp_server import _client  # pylint: disable=import-outside-toplevel
+
+    assert _client.DAZ_TIMEOUT > 30  # the plugin's DEFAULT_QUEUE_TIMEOUT_SEC
