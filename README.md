@@ -135,6 +135,7 @@ Configure the server via environment variables:
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
 | `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (9 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 161 registered tools) |
+| `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous render tools (`daz_render`, `daz_render_animation`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
 

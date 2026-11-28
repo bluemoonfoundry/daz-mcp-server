@@ -24,6 +24,7 @@ from daz_mcp_server.tools.render import (
     daz_list_requests,
     daz_set_render_quality,
     daz_wait_for_request,
+    StillRunningError,
 )
 from daz_mcp_server.tools.scene import daz_load_file, daz_save_scene_copy
 from daz_mcp_server.tools.utility import (
@@ -626,6 +627,27 @@ async def test_daz_get_request_result_no_wait(mock_daz):
     assert result["result"] == 42
 
 
+async def test_daz_get_request_result_returns_running_job_with_hint(mock_daz):
+    """A bounded wait that runs out hands back the status instead of blocking."""
+    mock_daz.get("/requests/script-1/result").mock(
+        return_value=_result_response("script-1", status="running"))
+    mock_daz.get("/requests/script-1/status").mock(
+        return_value=_status_response("script-1", "running"))
+    result = await daz_get_request_result("script-1", timeout_seconds=0)
+    assert result["status"] == "running"
+    assert result["done"] is False
+    assert "Call again" in result["hint"]
+
+
+async def test_daz_get_request_result_defaults_to_a_bounded_wait():
+    import inspect
+    from daz_mcp_server.tools import workflow
+    from daz_mcp_server.tools.render import OBSERVE_WAIT_SECONDS
+    assert OBSERVE_WAIT_SECONDS <= 30
+    for fn in (daz_get_request_result, workflow.daz_observe_job):
+        assert inspect.signature(fn).parameters["timeout_seconds"].default == OBSERVE_WAIT_SECONDS
+
+
 async def test_daz_get_request_result_not_found(mock_daz):
     mock_daz.get("/requests/missing/result").mock(
         return_value=httpx.Response(404, json={"error": "Request not found"})
@@ -831,17 +853,84 @@ async def test_daz_wait_for_request_cancelled(mock_daz):
     assert result["status"] == "cancelled"
 
 
-async def test_daz_wait_for_request_timeout(mock_daz):
-    import asyncio
+async def test_daz_wait_for_request_timeout_names_the_running_request(mock_daz):
     mock_daz.get("/requests/render-abc/status").mock(
         return_value=_status_response("render-abc", "running")
     )
-    with pytest.raises(asyncio.TimeoutError):
+    with pytest.raises(StillRunningError, match="render-abc.*still running") as info:
         await daz_wait_for_request(
             "render-abc",
             poll_interval_seconds=0.0,
             timeout_seconds=0.0,
         )
+    assert isinstance(info.value, ToolError)
+    assert "daz_get_request_result" in str(info.value)
+
+
+class _FakeContext:
+    """Records MCP progress notifications; request-scoped state like FastMCP's."""
+
+    def __init__(self):
+        self.progress: list[tuple[float, float | None, str | None]] = []
+        self._state: dict = {}
+
+    async def get_state(self, key):
+        return self._state.get(key)
+
+    async def set_state(self, key, value, *, serializable=True):
+        self._state[key] = value
+
+    async def report_progress(self, progress, total=None, message=None):
+        self.progress.append((progress, total, message))
+
+
+async def test_daz_wait_for_request_reports_frame_progress(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+    ctx = _FakeContext()
+    monkeypatch.setattr(render_mod, "get_context", lambda: ctx)
+    steps = iter([("running", 0.25), ("running", 0.25), ("running", 0.5), ("completed", 1.0)])
+
+    def status(request):
+        state, progress = next(steps)
+        response = _status_response("rnd-anim", state, progress)
+        body = response.json()
+        body["progress_supported"] = True
+        return httpx.Response(200, json=body)
+
+    mock_daz.get("/requests/rnd-anim/status").mock(side_effect=status)
+    mock_daz.get("/requests/rnd-anim/result").mock(
+        return_value=_result_response("rnd-anim", result={"frames": 4}))
+    await daz_wait_for_request("rnd-anim", poll_interval_seconds=0.0)
+    # the repeated 25% is not re-sent: MCP progress must increase
+    assert [(p, t) for p, t, _ in ctx.progress] == [(25.0, 100.0), (50.0, 100.0), (100.0, 100.0)]
+    assert "25%" in ctx.progress[0][2]
+
+
+async def test_progress_without_frames_reports_seconds_waited(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+    ctx = _FakeContext()
+    monkeypatch.setattr(render_mod, "get_context", lambda: ctx)
+    steps = iter(["queued", "running", "completed"])
+    mock_daz.get("/requests/rnd-1/status").mock(
+        side_effect=lambda request: _status_response("rnd-1", next(steps)))
+    mock_daz.get("/requests/rnd-1/result").mock(return_value=_result_response("rnd-1"))
+    await daz_wait_for_request("rnd-1", poll_interval_seconds=0.01)
+    values = [p for p, _, _ in ctx.progress]
+    assert values == sorted(values) and len(set(values)) == len(values)
+    assert all(total is None for _, total, _ in ctx.progress)
+
+
+async def test_progress_failure_never_fails_the_wait(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+
+    class Broken(_FakeContext):
+        async def report_progress(self, progress, total=None, message=None):
+            raise RuntimeError("client went away")
+
+    monkeypatch.setattr(render_mod, "get_context", Broken)
+    mock_daz.get("/requests/rnd-2/status").mock(return_value=_status_response("rnd-2", "completed"))
+    mock_daz.get("/requests/rnd-2/result").mock(return_value=_result_response("rnd-2"))
+    assert (await daz_wait_for_request("rnd-2", poll_interval_seconds=0.0))["status"] == "completed"
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from .._errors import handle_dazpy_error
 from .._guides import guide_index, read_guide
 from .._mcp import _execute_raw, mcp, with_args_variable
 from .render import (
+    OBSERVE_WAIT_SECONDS,
     daz_cancel_request,
     daz_get_request_result,
     daz_get_request_status,
@@ -75,13 +76,15 @@ async def daz_observe_job(
     request_id: str,
     action: Literal["status", "result", "cancel"] = "status",
     wait: bool = True,
-    timeout_seconds: int = 3600,
+    timeout_seconds: int = OBSERVE_WAIT_SECONDS,
 ) -> dict[str, Any]:
     """Observe, collect, or cancel one asynchronous DAZ job.
 
     ``status`` is non-blocking and includes live structured observations.
-    ``result`` optionally waits for the terminal response. ``cancel`` stops a
-    queued job or requests cancellation of running work.
+    ``result`` waits up to ``timeout_seconds`` (default 25) for the terminal
+    response; a job still running then comes back with ``done: false`` and
+    keeps running, so call ``result`` again. ``cancel`` stops a queued job or
+    requests cancellation of running work.
     """
     if action == "status":
         return await daz_get_request_status(request_id)

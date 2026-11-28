@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import re
 import time
@@ -9,12 +10,116 @@ from typing import Any
 
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_context
 
 from dazpy import DazRenderSettings
 
 from .._mcp import mcp, _execute_render, _execute_render_batch
 from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
+
+
+# One waiting tool call returns before most MCP clients' tool-call timeouts
+# (often 60 s to 5 min), which would otherwise kill the call while the DAZ job
+# keeps running. A wait that runs out returns the current status and a hint
+# to call again.
+OBSERVE_WAIT_SECONDS = 25
+# How long the synchronous render tools wait before handing back the
+# request id of a render that is still running.
+SYNC_WAIT_SECONDS = float(os.environ.get("DAZ_MCP_SYNC_WAIT_SECONDS", "300"))
+# Longest single server long-poll inside one wait, so progress can be
+# reported between polls.
+_LONG_POLL_CHUNK_SECONDS = 5
+_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+
+
+class StillRunningError(ToolError):
+    """A synchronous wait ran out while the DAZ job keeps running."""
+
+    def __init__(self, request_id: str, state: str, waited: float) -> None:
+        super().__init__(
+            f"Request {request_id} is still {state} after {waited:g}s. It keeps "
+            f"running in DAZ Studio: collect it with daz_get_request_result("
+            f"{request_id!r}) or daz_observe_job({request_id!r}, 'result'), or "
+            "stop it with daz_cancel_request. Set DAZ_MCP_SYNC_WAIT_SECONDS to "
+            "make the synchronous render tools wait longer."
+        )
+        self.request_id = request_id
+        self.state = state
+
+
+def _progress_message(status: dict[str, Any]) -> str:
+    """One line describing a job status, for MCP progress notifications."""
+    state = status.get("status", "unknown")
+    parts = [str(state)]
+    if state == "queued" and status.get("queue_position") is not None:
+        parts.append(f"queue position {status['queue_position']}")
+    observed = (status.get("observation") or {}).get("progress") or {}
+    if observed.get("phase"):
+        parts.append(str(observed["phase"]))
+    if status.get("progress_supported"):
+        parts.append(f"{float(status.get('progress') or 0.0) * 100:.0f}%")
+    if status.get("elapsed_ms") is not None:
+        parts.append(f"{status['elapsed_ms'] / 1000:.0f}s elapsed")
+    return ", ".join(parts)
+
+
+_PROGRESS_STATE_KEY = "daz_mcp_job_progress"
+
+
+class _ProgressReporter:
+    """Report job status polls as MCP progress notifications.
+
+    A job with real progress (``progress_supported``: animation renders,
+    report-file jobs on Studio 6) reports a percentage; any other job reports
+    seconds waited, so clients that reset their timeout on progress keep the
+    call alive. Outside a tool call (no FastMCP context) it does nothing, and
+    a failed notification never fails the tool.
+    """
+
+    def __init__(self) -> None:
+        try:
+            self._ctx: Any = get_context()
+        except RuntimeError:
+            self._ctx = None
+        self._state: list[float] | None = None
+
+    async def _call_state(self) -> list[float]:
+        """[monotonic start, last value sent] for the current tool call.
+
+        One call can wait for several jobs (daz_batch_render_cameras), all
+        under the same progress token, so this lives in the call's
+        request-scoped state rather than in each reporter.
+        """
+        if self._state is None:
+            state = await self._ctx.get_state(_PROGRESS_STATE_KEY)
+            if state is None:
+                state = [time.monotonic(), -1.0]
+                await self._ctx.set_state(_PROGRESS_STATE_KEY, state, serializable=False)
+            self._state = state
+        return self._state
+
+    @property
+    def active(self) -> bool:
+        """True inside a tool call, where notifications can be sent."""
+        return self._ctx is not None
+
+    async def report(self, status: dict[str, Any]) -> None:
+        """Send one notification for *status* if its progress moved forward."""
+        if self._ctx is None:
+            return
+        try:
+            state = await self._call_state()
+            if status.get("progress_supported"):
+                value, total = float(status.get("progress") or 0.0) * 100.0, 100.0
+            else:
+                value, total = time.monotonic() - state[0], None
+            if value <= state[1]:  # MCP progress must increase with each notification
+                return
+            state[1] = value
+            await self._ctx.report_progress(value, total, _progress_message(status))
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
 
 
 def _stored_output_path() -> str:
@@ -59,11 +164,15 @@ async def _render_and_wait(params: dict[str, Any]) -> dict[str, Any]:
     if params.get("camera"):
         vc = await run_tool(lambda: get_scene().viewport_camera())
         previous = vc.label if vc else None
+    still_running = False
     try:
         sub = await _execute_render(params)
         result = await daz_wait_for_request(sub["request_id"], poll_interval_seconds=2.0)
+    except StillRunningError:
+        still_running = True  # the scene stays locked until the render ends
+        raise
     finally:
-        if previous and previous != params.get("camera"):
+        if previous and previous != params.get("camera") and not still_running:
             await run_tool(lambda: get_scene().set_viewport_camera(previous))
     return {"request_id": sub["request_id"], "result": result}
 
@@ -598,15 +707,18 @@ async def daz_get_request_status(request_id: str) -> dict[str, Any]:
 async def daz_get_request_result(
     request_id: str,
     wait: bool = True,
-    timeout_seconds: int = 3600,
+    timeout_seconds: int = OBSERVE_WAIT_SECONDS,
 ) -> dict[str, Any]:
-    """Get the result of a completed async request.
+    """Get the result of an async request, waiting a bounded time for it.
 
     Args:
         request_id: Request ID returned by an async submission tool.
-        wait: If True (default), block until the request finishes (up to timeout).
-              If False, return immediately with current status even if not done.
-        timeout_seconds: Max seconds to wait when wait=True (default 3600 = 1 hour).
+        wait: If True (default), wait up to ``timeout_seconds`` for the request
+              to finish. If False, return the current state at once.
+        timeout_seconds: Max seconds to wait (default 25, so the call returns
+              before typical MCP client timeouts). A request still queued or
+              running when the wait ends is returned with ``done: false`` and a
+              ``hint``; it keeps running, so call again to keep waiting.
 
     Returns when complete:
         {
@@ -623,23 +735,29 @@ async def daz_get_request_result(
     Raises ToolError if the request failed.
     """
     client = get_async_daz_client()
-    try:
-        data = await client.get_request_result(
-            request_id,
-            wait=wait,
-            wait_timeout=timeout_seconds,
-        )
-    except daz_exc.DazError as exc:
-        handle_dazpy_error(exc)
+    reporter = _ProgressReporter() if wait else None
+    deadline = time.monotonic() + max(0, timeout_seconds)
+    while True:
+        if reporter is not None and reporter.active:
+            await reporter.report(await daz_get_request_status(request_id))
+        chunk = max(1, min(_LONG_POLL_CHUNK_SECONDS, math.ceil(deadline - time.monotonic())))
+        try:
+            data = await client.get_request_result(request_id, wait=wait, wait_timeout=chunk)
+        except daz_exc.DazError as exc:
+            handle_dazpy_error(exc)
 
-    status = data.get("status", "unknown")
-    if status == "not_found":
-        raise ToolError(f"Request not found: {request_id}")
-    if status == "failed":
-        raise ToolError(f"Async request failed: {data.get('error', 'unknown error')}")
-    if status == "cancelled":
-        return data
-    return data
+        status = data.get("status", "unknown")
+        if status == "not_found":
+            raise ToolError(f"Request not found: {request_id}")
+        if status == "failed":
+            raise ToolError(f"Async request failed: {data.get('error', 'unknown error')}")
+        if status in _TERMINAL:
+            return data
+        if reporter is None or time.monotonic() >= deadline:
+            waited = f" after waiting {timeout_seconds}s" if wait else ""
+            return {**data, "done": False,
+                    "hint": f"Request is still {status}{waited}; it keeps running in DAZ "
+                            "Studio. Call again to keep waiting, or cancel it."}
 
 
 @mcp.tool()
@@ -770,29 +888,35 @@ async def daz_set_render_quality(preset: str) -> dict[str, Any]:
 async def daz_wait_for_request(
     request_id: str,
     poll_interval_seconds: float = 5.0,
-    timeout_seconds: float = 3600.0,
+    timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
-    """Poll an async request until it completes (or times out).
+    """Poll an async request until it completes (or the wait runs out).
 
-    Polls daz_get_request_status() every poll_interval_seconds until the
-    request reaches a terminal state, then returns the full result.
+    Polls daz_get_request_status() every poll_interval_seconds, reporting each
+    poll as MCP progress, until the request reaches a terminal state, then
+    returns the full result.
 
     Args:
         request_id: Request ID from an async submission tool.
         poll_interval_seconds: Seconds between status checks (default 5).
-        timeout_seconds: Maximum total wait time (default 3600 = 1 hour).
+        timeout_seconds: Maximum total wait time (default SYNC_WAIT_SECONDS,
+            300 s unless DAZ_MCP_SYNC_WAIT_SECONDS is set).
 
     Returns:
         Full result dict from daz_get_request_result() on success.
 
     Raises:
-        ToolError: If the request failed or was cancelled.
-        asyncio.TimeoutError: If the timeout is exceeded.
+        ToolError: If the request failed.
+        StillRunningError: A ToolError naming the request id, when the wait
+            runs out while the request is still queued or running.
     """
-    deadline = time.monotonic() + timeout_seconds
+    waited = SYNC_WAIT_SECONDS if timeout_seconds is None else timeout_seconds
+    deadline = time.monotonic() + waited
+    reporter = _ProgressReporter()
 
     while True:
         status = await daz_get_request_status(request_id)
+        await reporter.report(status)
         state = status.get("status", "unknown")
 
         if state == "completed":
@@ -803,9 +927,7 @@ async def daz_wait_for_request(
             return status
 
         if time.monotonic() >= deadline:
-            raise asyncio.TimeoutError(
-                f"Async request {request_id!r} did not complete within {timeout_seconds}s"
-            )
+            raise StillRunningError(request_id, state, waited)
 
         await asyncio.sleep(poll_interval_seconds)
 

@@ -219,6 +219,20 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_observe_job(action="result")` and `daz_get_request_result` waited up
+  to an hour by default, longer than most MCP clients let a tool call run, so
+  the client killed the call while the job kept going. They now wait 25 s by
+  default and return a job that is still running with `done: false` and a
+  `hint` to call again. The synchronous render tools wait up to
+  `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300) and then raise an error that names
+  the still-running request, instead of a bare timeout. After such a timeout,
+  a camera render no longer switches the viewport camera while the render is
+  still running.
+- Tools that wait for a job (`daz_observe_job`, `daz_get_request_result`, the
+  synchronous render tools, `daz_create_strand_hair`) send MCP progress
+  notifications: a percentage for animation renders and Studio 6 report-file
+  jobs, otherwise the seconds waited, with the job's state, phase and queue
+  position in the message.
 - Live integration tests are opt-in. They ran whenever DAZ Studio answered
   on port 18811, so a plain `pytest tests/` changed or cleared the open scene.
   They now run only with `DAZ_LIVE_TESTS=1`, connect to `DAZ_HOST:DAZ_PORT`
