@@ -49,18 +49,6 @@ async def daz_list_morphs(
         - path: Property path for organization (e.g., "Morphs/Head")
       - count: Number of morphs returned
       - nodeLabel: Confirmed node label
-
-    Example:
-        # List only active morphs on Genesis 9
-        result = daz_list_morphs("Genesis 9", include_zero=False)
-        # result["morphs"] = [
-        #   {"label": "Height", "name": "Height", "value": 1.05, "path": "Morphs/Body"},
-        #   {"label": "Head Size", "name": "HeadSize", "value": 0.9, "path": "Morphs/Head"}
-        # ]
-
-        # List all available morphs (including zero values)
-        result = daz_list_morphs("Genesis 9", include_zero=True)
-        # result["count"] might be 500+ morphs
     """
     def _run() -> list[dict]:
         node = get_scene().resolve_node(node_label)
@@ -98,18 +86,6 @@ async def daz_search_morphs(
       - count: Number of matching morphs
       - pattern: The search pattern used
       - nodeLabel: Confirmed node label
-
-    Example:
-        # Find all smile-related morphs
-        result = daz_search_morphs("Genesis 9", "smile", include_zero=True)
-        # result["morphs"] might include: "Smile", "Smile Open", "Smile Closed", etc.
-
-        # Find active head morphs
-        result = daz_search_morphs("Genesis 9", "head", include_zero=False)
-        # Only returns head morphs with non-zero values
-
-        # Find all facial expression morphs
-        result = daz_search_morphs("Genesis 9", "express", include_zero=True)
     """
     def _run() -> list[dict]:
         node = get_scene().resolve_node(node_label)
@@ -149,12 +125,6 @@ async def daz_set_morph(
 
     Returns:
         Dict with node, morph (display label), internal_name, and value read back.
-
-    Examples:
-        daz_set_morph("Genesis 9", "Mouth Smile", 0.8)
-        daz_set_morph("Genesis 9", "smile", 0.8)          # substring match
-        daz_set_morph("Genesis 9", "Head Size", 1.15)
-        daz_set_morph("Genesis 9", "Breast Size", 0.0)    # zero out a morph
 
     Notes:
         - Use daz_search_morphs to browse available morph names before setting.
@@ -488,114 +458,52 @@ async def daz_load_morph_pro(
 ) -> dict[str, Any]:
     """Load an OBJ morph target onto a figure via Morph Loader Pro (``DzMorphLoader``).
 
-    Headless equivalent of File > Import > Morph Loader Pro (or the right-click
-    "Load Morph(s)..." action in the Parameters pane), covering the full option
-    set exposed by the Morph Loader Pro plugin's scripting API. The target OBJ
-    must share the same vertex order/count as the node's base geometry (a
-    "morph target" export, not an arbitrary mesh).
+    Headless File > Import > Morph Loader Pro. The OBJ must share the node's
+    vertex order and count. Needs the Morph Loader Pro plugin. To link an
+    existing posed shape to a controller, use ``daz_erc_freeze`` instead.
 
     Args:
-        node_label: Display label, internal name, elementID, or ``Parent/Label``
-            of the figure/prop to create the morph on.
-        obj_path: Absolute path to the source ``.obj`` morph target.
-        morph_name: Name for the new morph dial. Defaults to a name derived from
-            the OBJ filename if omitted.
-        load_mode: One of ``EntireFigure`` (default), ``SelectedNodes``,
-            ``PrimaryNode``, ``SingleSkinFigure``, ``SingleSkinFigureFromGraft``.
-            Which values are valid depends on what ``node_label`` actually is
-            (confirmed live): a plain prop (no skeleton) only accepts
-            ``PrimaryNode`` — ``EntireFigure`` raises immediately. A legacy
-            (non-"single skin") figure only accepts ``EntireFigure``,
-            ``SelectedNodes``, or ``PrimaryNode``. A "single skin" figure only
-            accepts ``SingleSkinFigure`` or ``SingleSkinFigureFromGraft``. The
-            default of ``EntireFigure`` is only correct for that middle case —
-            pass ``PrimaryNode`` explicitly for props.
-        overwrite_mode: How to handle an existing morph of the same name — one of
-            ``MakeUnique`` (default, renames the new one), ``DeltasAndERCLinks``,
-            ``DeltasOnly``. Attention (confirmed live): if a morph with the
-            target name already exists, ``MakeUnique`` does **not** silently
-            auto-rename it — DAZ Studio pops an interactive "morph already
-            exists" rename dialog that blocks the process regardless of
-            ``RunSilent``. Avoid this by checking ``daz_search_morphs``/
-            ``daz_list_morphs`` first and passing a name you know is unique,
-            rather than relying on ``MakeUnique`` to resolve collisions for you.
-        mirroring: One of ``DoNotMirror`` (default), ``XSwap``, ``XPosToNeg``,
-            ``XNegToPos``, ``YSwap``, ``YPosToNeg``, ``YNegToPos``, ``ZSwap``,
-            ``ZPosToNeg``, ``ZNegToPos``.
-        scale: Scale factor applied to the OBJ geometry on load (default 1.0).
-        preserve_existing_deltas: Keep deltas from an existing morph of the same
-            name instead of replacing them.
-        clean_up_orphans: Remove same-named morphs left with no deltas after
-            overwriting (default plugin behavior if omitted).
-        delta_tolerance: Minimum vertex deviation to record as a delta.
-        reverse_deformations: If True, "reverses" a posed base mesh before
-            diffing so the morph is captured in rest pose. Requires the base
-            OBJ to have been exported while posed.
-        reverse_deformations_pose_path: Path to the pose file describing the
-            pose the OBJ was exported in. Required (and applied before the
-            morph is created) when ``reverse_deformations`` is True and the
-            current scene pose is not already that pose.
-        subdivision: Enable SubD-aware morph creation.
-        subdivision_mapping: One of ``Catmark`` (default), ``FacetOrder``,
-            ``ZBrushCage``, ``MudboxCage``. Only relevant if ``subdivision``.
-        subdivision_min_resolution: Minimum SubD level the morph applies at.
-        subdivision_max_resolution: Maximum SubD level the morph applies at.
-        subdivision_built_resolution: SubD level the OBJ geometry was authored at.
-        subdivision_smooth_cage: Smooth the base cage before diffing.
-        attenuate_strength: Strength (0-1) for attenuating the morph at the
-            boundary of the current geometry selection.
-        attenuate_edge_strength: Edge-specific attenuation strength.
-        attenuate_map_path: Path to a weight map image used to attenuate the effect.
-        property_group_path: Custom property-group path for the new morph dial
-            (e.g. ``"Morphs/Custom/Body"``).
-        hide_secondary_properties: Hide the ERC-driven secondary properties this
-            load creates (only meaningful with ``create_control_property``).
-        create_control_property: If True, ERC-link the new morph to an existing
-            numeric property so it is driven by that property's dial instead of
-            (or in addition to) its own. Requires ``control_property_name``.
-        control_node_label: Node that owns the control property. Defaults to
-            ``node_label`` if omitted.
-        control_property_name: Label or internal name of the existing numeric
-            property to link to. Required when ``create_control_property`` is True.
-        control_property_custom_label: Custom label shown for the linked
-            (secondary) property instead of the morph's own name.
-        control_property_erc_type: ERC formula linking the morph to the control
-            property — one of ``ERCDeltaAdd`` (default), ``ERCDivideInto``,
-            ``ERCDivideBy``, ``ERCMultiply``, ``ERCSubtract``, ``ERCAdd``,
-            ``ERCKeyed``.
-        control_property_erc_custom_value: Override value used in the ERC link
-            instead of the control property's live value.
-        only_errors_or_warnings: If True (default), the returned log only
-            contains errors/warnings rather than a full verbose trace.
+        node_label: Label, name, elementID or ``Parent/Label`` of the node.
+        obj_path: Absolute path to the ``.obj`` morph target.
+        morph_name: New dial name (default: from the file name). Must not exist
+            yet: a name collision opens a blocking rename dialog in Studio
+            whatever ``overwrite_mode`` says, so check ``daz_search_morphs``.
+        load_mode: ``EntireFigure`` (default; legacy figures only),
+            ``SelectedNodes``, ``PrimaryNode`` (the only mode for props),
+            ``SingleSkinFigure`` or ``SingleSkinFigureFromGraft`` (single-skin
+            figures only).
+        overwrite_mode: ``MakeUnique`` (default), ``DeltasAndERCLinks`` or
+            ``DeltasOnly``.
+        mirroring: ``DoNotMirror`` (default), or ``{X,Y,Z}Swap``,
+            ``{X,Y,Z}PosToNeg``, ``{X,Y,Z}NegToPos`` (e.g. ``XSwap``).
+        scale: Scale applied to the OBJ on load.
+        preserve_existing_deltas: Keep an existing same-named morph's deltas.
+        clean_up_orphans: Remove same-named morphs left without deltas.
+        delta_tolerance: Minimum vertex deviation recorded as a delta.
+        reverse_deformations: The OBJ was exported posed; capture the morph in
+            rest pose. ``reverse_deformations_pose_path`` names that pose's file
+            (applied first) when the scene is not already in it.
+        subdivision: SubD-aware morph; ``subdivision_mapping`` is ``Catmark``
+            (default), ``FacetOrder``, ``ZBrushCage`` or ``MudboxCage``;
+            ``subdivision_min/max/built_resolution`` are SubD levels;
+            ``subdivision_smooth_cage`` smooths the cage before diffing.
+        attenuate_strength: 0-1 falloff at the edge of the geometry selection;
+            ``attenuate_edge_strength`` per edge; ``attenuate_map_path`` a weight
+            map image.
+        property_group_path: Property group for the dial, e.g. ``Morphs/Custom``.
+        hide_secondary_properties: Hide the ERC secondary properties created.
+        create_control_property: ERC-link the morph to the existing numeric
+            property ``control_property_name`` on ``control_node_label``
+            (default: the same node), shown as ``control_property_custom_label``.
+            ``control_property_erc_type`` is ``ERCDeltaAdd`` (default),
+            ``ERCDivideInto``, ``ERCDivideBy``, ``ERCMultiply``, ``ERCSubtract``,
+            ``ERCAdd`` or ``ERCKeyed``; ``control_property_erc_custom_value``
+            overrides the control's live value.
+        only_errors_or_warnings: Log only errors and warnings (default True).
 
     Returns:
-        Dict with success, node, file, morphName (resolved/actual name used),
-        loadMode, overwriteMode, mirroring, controlProperty (label, or null),
-        and log (any errors/warnings from the load).
-
-    Examples:
-        daz_load_morph_pro("Genesis 9", "C:/morphs/bicep_flex.obj")
-        daz_load_morph_pro(
-            "Genesis 9", "C:/morphs/bicep_flex.obj",
-            morph_name="BicepFlex",
-            create_control_property=True,
-            control_property_name="Bicep Flex",
-        )
-
-    Notes:
-        - Requires the Morph Loader Pro plugin to be active in the running DAZ
-          Studio instance; raises a clear error if ``DzMorphLoader`` is missing.
-        - Use ``daz_erc_freeze`` instead if you need to link an *existing* posed
-          shape to a controller — this tool is specifically for importing a new
-          OBJ-based morph target.
-        - On a plain prop, pass ``load_mode="PrimaryNode"`` — the default
-          ``"EntireFigure"`` only works on (non-"single skin") figures and
-          raises immediately on props (confirmed live).
-        - Pick a ``morph_name`` you've confirmed is unique via
-          ``daz_search_morphs``/``daz_list_morphs`` first. ``overwrite_mode``
-          does not silently resolve a name collision — DAZ Studio opens a
-          blocking interactive rename dialog instead, even with
-          ``MakeUnique`` (confirmed live).
+        success, node, file, morphName (the name used), loadMode,
+        overwriteMode, mirroring, controlProperty (or null) and log.
     """
     if create_control_property and not control_property_name:
         raise ToolError(

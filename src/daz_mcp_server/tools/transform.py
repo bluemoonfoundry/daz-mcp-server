@@ -134,11 +134,6 @@ async def daz_delete_node(node_label: str) -> dict[str, Any]:
     Returns:
         Dict with deleted (label confirmed) and child_count (children removed).
 
-    Examples:
-        daz_delete_node("Key Light")
-        daz_delete_node("Fill Light")
-        daz_delete_node("Camera 2")
-
     Notes:
         - Use daz_scene_info or daz_list_lights / daz_list_cameras first to
           confirm the exact label before deleting.
@@ -178,17 +173,6 @@ async def daz_set_parent(
       - node: Node label
       - newParent: New parent label
       - previousParent: Previous parent label (or null if was root)
-
-    Example:
-        # Attach sword to right hand (maintain position)
-        result = daz_set_parent("Sword", "rHand", maintain_world_transform=True)
-        # Sword stays in place, now follows hand movements
-
-        # Parent camera to figure (follows figure)
-        result = daz_set_parent("Camera 1", "Genesis 9", maintain_world_transform=True)
-
-        # Unparent node (make it root) - parent to Scene root
-        result = daz_set_parent("Prop", "Scene", maintain_world_transform=True)
 
     Note:
         When maintain_world_transform=True, the node's world position is preserved,
@@ -289,25 +273,6 @@ async def daz_batch_transform(
       - failureCount: Number of nodes that failed
       - total: Total number of nodes attempted
 
-    Example:
-        # Move multiple props to the right
-        daz_batch_transform(
-            ["Prop1", "Prop2", "Prop3"],
-            {"XTranslate": 100}
-        )
-
-        # Rotate and scale multiple objects
-        daz_batch_transform(
-            ["Chair", "Table", "Lamp"],
-            {"YRotate": 45, "Scale": 1.2}
-        )
-
-        # Reset rotation for all cameras
-        daz_batch_transform(
-            ["Camera 1", "Camera 2", "Camera 3"],
-            {"XRotate": 0, "YRotate": 0, "ZRotate": 0}
-        )
-
     Note:
         Transform properties include: XTranslate, YTranslate, ZTranslate,
         XRotate, YRotate, ZRotate, Scale, XScale, YScale, ZScale.
@@ -357,16 +322,6 @@ async def daz_batch_visibility(
       - successCount: Number of nodes successfully modified
       - failureCount: Number of nodes that failed
       - total: Total number of nodes attempted
-
-    Example:
-        # Hide all cameras
-        daz_batch_visibility(["Camera 1", "Camera 2", "Camera 3"], visible=False)
-
-        # Show multiple props
-        daz_batch_visibility(["Sword", "Shield", "Helmet"], visible=True)
-
-        # Hide environment elements for character close-up
-        daz_batch_visibility(["Ground", "Sky Dome", "Background"], visible=False)
 
     Note:
         Hidden nodes are not visible in the viewport or renders, but remain
@@ -418,16 +373,6 @@ async def daz_batch_select(
       - selected: Array of node labels that were successfully selected
       - count: Number of nodes selected
       - total: Total number of node labels provided
-
-    Example:
-        # Select multiple characters
-        daz_batch_select(["Genesis 9", "Genesis 8 Female"])
-
-        # Add props to current selection
-        daz_batch_select(["Sword", "Shield"], add_to_selection=True)
-
-        # Select all lights in scene
-        daz_batch_select(["Spot Light 1", "Distant Light 1", "Point Light 1"])
 
     Note:
         Selection affects which nodes appear in the Scene/Parameters panes

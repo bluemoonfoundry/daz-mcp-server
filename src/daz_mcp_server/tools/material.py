@@ -80,12 +80,6 @@ async def daz_list_materials(node_label: str) -> dict[str, Any]:
         - node: confirmed node label
         - material_count: number of surface zones
         - materials: list of {index, name, label, shader}
-
-    Examples:
-        daz_list_materials("Genesis 9")
-        # → {"material_count": 18, "materials": [{"label": "Skin", ...}, ...]}
-
-        daz_list_materials("My Dress Prop")
     """
     def _run() -> dict[str, Any]:
         mats = get_scene().resolve_node(node_label).material_info()
@@ -119,10 +113,6 @@ async def daz_get_material(node_label: str, material_name: str) -> dict[str, Any
         - node, material, shader: confirmed identifiers
         - property_count: total number of properties
         - properties: list of {name, label, type, value}
-
-    Examples:
-        daz_get_material("Genesis 9", "Skin")
-        daz_get_material("Genesis 9", "Cornea")
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -162,16 +152,6 @@ async def daz_set_material_property(
 
     Returns:
         Dict confirming node, material, property, type, and the value applied.
-
-    Examples:
-        # Adjust skin roughness
-        daz_set_material_property("Genesis 9", "Skin", "Glossy Roughness", 0.4)
-
-        # Change eye colour
-        daz_set_material_property("Genesis 9", "Irises", "Diffuse Color", "#3A6EA5")
-
-        # Make a surface transparent
-        daz_set_material_property("My Prop", "Glass", "Cutout Opacity", 0.1)
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -217,10 +197,6 @@ async def daz_apply_material_preset(
         - preset: path used
         - materials: list of material slot labels on the node after application
         - material_count: number of material slots
-
-    Examples:
-        daz_apply_material_preset("Genesis 9", "C:/Library/Materials/Skin/Hero Skin.duf")
-        daz_apply_material_preset("Genesis 9", "D:/assets/Mats/Sci-Fi Suit.duf")
     """
     try:
         map_paths = extract_preset_map_paths(preset_path)
@@ -275,10 +251,6 @@ async def daz_convert_to_iray_uber(
         - preset: the preset path that was applied
         - before: list of {label, shader} for every zone before conversion
         - after: list of {label, shader} for every zone after conversion
-
-    Examples:
-        daz_convert_to_iray_uber("Genesis 9")
-        daz_convert_to_iray_uber("MyImportedProp", "C:/Library/Shader Presets/Custom.duf")
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -328,10 +300,6 @@ async def daz_copy_material(
         - destination: "NodeLabel/MaterialLabel" for the destination
         - properties_copied: number of properties successfully copied
         - properties_skipped: number of properties not found on the destination
-
-    Examples:
-        daz_copy_material("Genesis 9", "Skin", "Clone 1", "Skin")
-        daz_copy_material("Hero Suit", "Metal", "Villain Suit", "Metal")
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()

@@ -134,7 +134,7 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 162 registered tools) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 162 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous render tools (`daz_render`, `daz_render_animation`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
@@ -165,9 +165,21 @@ there (`DAZ_MCP_PROFILE=desktop`). It keeps all ten compact tools and adds:
 - `daz_script_help`, `daz_validate_script`, `daz_explain_last_error`, `daz_status`
 - read-only scene tools: `daz_get_node`, `daz_find_nodes`, `daz_get_selected_nodes`, `daz_list_cameras`, `daz_list_lights`, `daz_get_render_settings`
 
-Low-level primitives remain available for development and unusual
-scene surgery by setting `DAZ_MCP_PROFILE=expert` in the MCP server's `env`
-configuration and restarting the MCP client.
+To add only the detailed tools a task needs, list tool domains after the
+profile: `DAZ_MCP_PROFILE=desktop,render,camera` is the desktop profile plus
+the render and camera/light tools (domains alone, e.g. `render`, start from
+`compact`). Domains: `scene` (nodes, transforms, spatial queries), `figure`
+(posing, morphs, expressions), `camera` (cameras and lights), `render`,
+`animation`, `cinematic` (shots, staging, light sequences), `materials`,
+`wardrobe` (fitting, dForce, hair, exports), `content` (library, assets) and
+`scripting` (script execution and inspection utilities).
+
+All low-level primitives are available for development and unusual scene
+surgery by setting `DAZ_MCP_PROFILE=expert` in the MCP server's `env`
+configuration and restarting the MCP client. That lists every tool, about 65k
+tokens of tool descriptions; `uv run python scripts/profile_budget.py` prints
+the cost of each profile and domain. Worked examples for the expert tools are
+in the `daz://guide/tool_examples` resource.
 
 ### Changes in 0.9.0
 

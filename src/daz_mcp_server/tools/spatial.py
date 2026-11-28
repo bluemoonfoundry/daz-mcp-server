@@ -372,11 +372,6 @@ async def daz_get_scene_layout(
 
     Returns:
         Dict with nodes (list of {label, type, position, bounds?}) and count.
-
-    Example:
-        daz_get_scene_layout()                              # everything
-        daz_get_scene_layout(["figures", "cameras"])        # characters + cameras only
-        daz_get_scene_layout(["lights"])                    # just lights
     """
     wanted = _type_filter(include_types)
 
@@ -424,10 +419,6 @@ async def daz_find_nearby_nodes(
     Returns:
         Dict with center_node, radius, nearby_nodes (list of {label, type, distance, direction}),
         and count.
-
-    Example:
-        daz_find_nearby_nodes("Genesis 9", radius=150)           # everything within 1.5 m
-        daz_find_nearby_nodes("Chair", radius=80, include_types=["figures"])  # people near chair
     """
     wanted = _type_filter(include_types)
 

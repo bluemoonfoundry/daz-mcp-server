@@ -120,10 +120,6 @@ async def daz_save_scene(file_path: str | None = None) -> dict[str, Any]:
     Returns:
         Dict with saved (True) and file_path used.
 
-    Examples:
-        daz_save_scene()                              # overwrite current file
-        daz_save_scene("C:/projects/scene_v02.duf")  # save as new file
-
     Notes:
         - If the scene has never been saved and no file_path is given, DAZ may
           open a Save dialog; provide an explicit path to avoid this.
@@ -169,10 +165,6 @@ async def daz_save_scene_copy(path: str) -> dict[str, Any]:
         - source: original scene path that was copied
         - method: ``"file-copy"`` (clean scene) or ``"save-restore"`` (dirty scene)
 
-    Examples:
-        daz_save_scene_copy("C:/backups/hero_v02.duf")
-        daz_save_scene_copy("D:/archive/shot_001_backup.duf")
-
     Notes:
         - The scene's active filename remains unchanged after this call.
         - Use ``daz_save_scene`` when you actually want to switch to a new file.
@@ -214,18 +206,6 @@ async def daz_get_node_hierarchy(
         - type: DazScript class name
         - children: List of child hierarchies (recursive)
       - totalDescendants: Total number of descendants
-
-    Example:
-        # Get skeleton hierarchy with depth limit
-        result = daz_get_node_hierarchy("Genesis 9", max_depth=3)
-        # Returns nested structure: hip -> abdomen -> chest -> ...
-
-        # Get full hierarchy (warning: can be large)
-        result = daz_get_node_hierarchy("Genesis 9", max_depth=0)
-        # Returns complete skeleton with all 100+ bones
-
-        # Get prop hierarchy
-        result = daz_get_node_hierarchy("Sword", max_depth=5)
     """
     if not node_label:
         raise ToolError("node_label is required")
@@ -262,19 +242,6 @@ async def daz_list_children(node_label: str) -> dict[str, Any]:
         - label: Child display label
         - name: Child internal name
       - count: Number of children
-
-    Example:
-        # List children of Genesis 9 root
-        result = daz_list_children("Genesis 9")
-        # Returns: [{"label": "hip", "name": "hip"}]
-
-        # Check if node has children
-        result = daz_list_children("Camera 1")
-        # result["count"] == 0 means no children
-
-        # List bones under hip
-        result = daz_list_children("hip")
-        # Returns: pelvis, lThighBend, rThighBend
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -307,24 +274,6 @@ async def daz_get_parent(node_label: str) -> dict[str, Any]:
     Returns:
       - node: Child node label
       - parent: Parent node object with label and name, or null if no parent
-
-    Example:
-        # Get parent of a bone
-        result = daz_get_parent("lHand")
-        # Returns: {"parent": {"label": "lForearmBend", "name": "lForearmBend"}}
-
-        # Check if node is root (has no parent)
-        result = daz_get_parent("Genesis 9")
-        # result["parent"] == null
-
-        # Traverse hierarchy upward
-        node = "lIndex3"
-        while True:
-            result = daz_get_parent(node)
-            if not result["parent"]:
-                break
-            print(f"Parent of {node}: {result['parent']['label']}")
-            node = result["parent"]["label"]
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -368,10 +317,6 @@ async def daz_get_selected_nodes() -> dict[str, Any]:
         Dict with:
         - count: total number of selected nodes
         - nodes: list of {label, name}
-
-    Examples:
-        daz_get_selected_nodes()
-        # → {"count": 2, "nodes": [{"label": "Genesis 9", "name": "Genesis9"}, ...]}
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()

@@ -243,18 +243,6 @@ async def daz_render_with_camera(
       - camera: camera label used for render
       - outputPath: output file path (or null if rendered to viewport)
 
-    Example:
-        # Render from specific camera
-        daz_render_with_camera("Camera 1", output_path="/path/to/render.png")
-
-        # Render from multiple cameras without changing viewport
-        cameras = ["Front", "Side", "Top", "Perspective"]
-        for cam in cameras:
-            daz_render_with_camera(cam, output_path=f"renders/{cam}.png")
-
-        # Test render from camera (to viewport, no file)
-        daz_render_with_camera("Camera 1")
-
     Note:
         - Viewport camera remains unchanged after render
         - Previous render camera is restored automatically
@@ -290,18 +278,6 @@ async def daz_get_render_settings() -> dict[str, Any]:
       - activeRenderer: DzRenderer display name (usually NVIDIA Iray)
       - activeRendererClass: DzRenderer class name
       - warning: present when engine is viewport (needs DirectToFile + output path)
-
-    Example:
-        # Check render settings
-        settings = daz_get_render_settings()
-        print(f"Render camera: {settings['currentCamera']}")
-        print(f"Output: {settings['outputPath']}")
-        print(f"Size: {settings['width']}x{settings['height']}")
-
-        # Verify render is configured correctly before batch render
-        settings = daz_get_render_settings()
-        if not settings['renderToFile']:
-            print("Warning: Render is configured for viewport, not file output")
 
     Note:
         - width/height come from DzRenderOptions.imageSize (pixels)
@@ -358,24 +334,6 @@ async def daz_batch_render_cameras(
       - rendered: Array of {camera, outputPath} objects
       - total: Total number of cameras attempted
 
-    Example:
-        # Render from multiple preset cameras
-        daz_batch_render_cameras(
-            cameras=["Front", "Side", "Top", "Perspective"],
-            output_dir="/path/to/renders",
-            base_filename="character"
-        )
-        # Generates: character_Front.png, character_Side.png, etc.
-
-        # Render turntable (8 cameras around character)
-        cameras = [f"Cam_{angle}" for angle in [0, 45, 90, 135, 180, 225, 270, 315]]
-        daz_batch_render_cameras(cameras, "/path/to/turntable", "frame")
-
-        # Render all cameras in scene
-        scene_info = daz_scene_info()
-        all_cameras = [cam['label'] for cam in scene_info['cameras']]
-        daz_batch_render_cameras(all_cameras, "/path/to/renders")
-
     Note:
         - Camera names in filenames have non-alphanumeric chars replaced with underscores
         - All renders use current scene state (same lighting, poses, etc.)
@@ -423,35 +381,6 @@ async def daz_render_animation(
       - rendered: Array of {frame, outputPath} objects
       - total: Total number of frames rendered
       - frames: {start, end} frame range rendered
-
-    Example:
-        # Render entire animation
-        daz_render_animation(output_dir="/path/to/animation")
-        # Generates: frame_0000.png, frame_0001.png, ..., frame_0119.png
-
-        # Render specific frame range
-        daz_render_animation(
-            output_dir="/path/to/animation",
-            start_frame=30,
-            end_frame=60,
-            filename_pattern="clip"
-        )
-
-        # Render animation from specific camera
-        daz_render_animation(
-            output_dir="/path/to/animation",
-            camera="Camera 1"
-        )
-
-        # Render preview (every 5th frame)
-        info = daz_get_animation_info()
-        for frame in range(info['startFrame'], info['endFrame'] + 1, 5):
-            daz_render_animation(
-                output_dir="/path/to/preview",
-                start_frame=frame,
-                end_frame=frame,
-                filename_pattern=f"preview_frame"
-            )
 
     Note:
         - Frame numbers are zero-padded to 4 digits (0000, 0001, etc.)
@@ -664,14 +593,6 @@ async def daz_batch_render_cameras_async(
             "total": 3,
             "cameras": ["Cam_0", "Cam_45", "Cam_90"]
         }
-
-    Example:
-        batch = await daz_batch_render_cameras_async(
-            cameras=["Cam_0", "Cam_45", "Cam_90"],
-            output_dir="C:/renders/turntable"
-        )
-        for req_id in batch["request_ids"]:
-            result = await daz_get_request_result(req_id, wait=True)
     """
     base: dict[str, Any] = {}
     if engine is not None:
@@ -723,16 +644,6 @@ async def daz_render_batch(
             "request_ids": ["rnd-XXXXXXXX", ...],
             "total": 5
         }
-
-    Example — product photography with expression variants:
-        daz_render_batch(
-            base={"figure": "Genesis 9", "width": 1920, "height": 1080},
-            variants=[
-                {"output_path": "C:/out/neutral.png", "morphs": {"Smile": 0.0}},
-                {"output_path": "C:/out/smile.png",   "morphs": {"Smile": 1.0}},
-                {"output_path": "C:/out/serious.png", "morphs": {"Brow Down": 0.5}},
-            ]
-        )
     """
     body: dict[str, Any] = {"variants": variants}
     if base is not None:
@@ -965,16 +876,6 @@ async def daz_set_render_quality(preset: str) -> dict[str, Any]:
             ],
             "note": "..."    # present only if some properties were not found
         }
-
-    Example:
-        # Quick test render
-        daz_set_render_quality("draft")
-        daz_render("/test.png")
-
-        # Final quality async render
-        daz_set_render_quality("final")
-        req = await daz_render_async("/final.png")
-        result = await daz_get_request_result(req["request_id"], wait=True)
     """
     if preset not in ("draft", "preview", "good", "final"):
         raise ToolError(f"Unknown render quality preset: '{preset}'. "
@@ -1068,11 +969,6 @@ async def daz_set_render_output(
     Returns:
         Dict with changed (the settings that were modified) and current
         (the full current render output configuration after changes).
-
-    Examples:
-        daz_set_render_output(output_path="C:/renders/scene01.png")
-        daz_set_render_output(width=3840, height=2160)           # 4K
-        daz_set_render_output("C:/out/final.png", 1920, 1080)   # 1080p with path
 
     Notes:
         - These settings persist in the DAZ Studio render options for the session.

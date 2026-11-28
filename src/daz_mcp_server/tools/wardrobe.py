@@ -116,10 +116,6 @@ async def daz_list_fitted_items(figure_label: str) -> dict[str, Any]:
         - figure: confirmed figure label
         - fitted_count: total number of fitted items
         - fitted_items: list of {label, name, type, element_id}
-
-    Examples:
-        daz_list_fitted_items("Genesis 9")
-        daz_list_fitted_items("Victoria 9")
     """
     def _run() -> dict[str, Any]:
         fig = get_scene().resolve_node(figure_label)
@@ -154,10 +150,6 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
         - figure: confirmed figure label
         - method: which API was used (``setFollowTarget``, ``followSkeleton``,
           or ``addNodeChild`` for the parenting fallback)
-
-    Examples:
-        daz_fit_clothing("Sci-Fi Bodysuit", "Genesis 9")
-        daz_fit_clothing("Leather Jacket", "Genesis 8 Female")
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -188,10 +180,6 @@ async def daz_unfit_item(item_label: str) -> dict[str, Any]:
         - item: confirmed item label
         - previous_figure: label of the figure it was detached from (or null)
         - actions: list of operations performed
-
-    Examples:
-        daz_unfit_item("Sci-Fi Bodysuit")
-        daz_unfit_item("Hat Prop")
     """
     def _run() -> dict[str, Any]:
         item = get_scene().resolve_node(item_label)
@@ -251,15 +239,6 @@ async def daz_run_transfer_utility(
         - success: true on success
         - source: confirmed source node label
         - target: confirmed target node label
-
-    Examples:
-        daz_run_transfer_utility("Genesis 8 Female", "Custom Hair Prop")
-        daz_run_transfer_utility(
-            "Genesis 9", "Bracelet", fit_to_figure=True, parent_to_figure=False
-        )
-        daz_run_transfer_utility(
-            "Genesis 8 Female", "Cape", transfer_binding=True, transfer_morphs=False
-        )
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -308,10 +287,6 @@ async def daz_add_dforce_dynamic_surface(node_label: str) -> dict[str, Any]:
         - node: confirmed node label
         - already_present: true if a DzDForceModifier already existed
         - modifier: "DzDForceModifier"
-
-    Examples:
-        daz_add_dforce_dynamic_surface("Tablecloth")
-        daz_add_dforce_dynamic_surface("Custom Cape")
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -361,10 +336,6 @@ async def daz_set_dforce_influence_weights(
         - vertex_count: total vertices in the node's geometry
         - default_weight: echoed default weight
         - overridden_count: number of vertices set via vertex_weights
-
-    Examples:
-        daz_set_dforce_influence_weights("Hair Strand", {0: 0.0, 1: 0.0})
-        daz_set_dforce_influence_weights("Cape", default_weight=0.0)
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -398,9 +369,6 @@ async def daz_get_dforce_influence_weights(node_label: str) -> dict[str, Any]:
           has_influence_weights is true)
         - weights: list of per-vertex weights, index-aligned with the
           node's geometry (empty when has_influence_weights is false)
-
-    Examples:
-        daz_get_dforce_influence_weights("Hair Strand")
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -444,10 +412,6 @@ async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, 
         Dict with keys:
         - success: true on success
         - node: node label that was targeted, or "all simulatable nodes"
-
-    Examples:
-        daz_run_dforce_simulation("Outfit")
-        daz_run_dforce_simulation()
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -481,10 +445,6 @@ async def daz_bake_simulation(node_label: str | None = None) -> dict[str, Any]:
         - success: true on success
         - node: node label that was targeted, or "all"
         - method: the DazScript method used to bake
-
-    Examples:
-        daz_bake_simulation("Outfit")
-        daz_bake_simulation()
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -538,10 +498,6 @@ async def daz_set_dforce_property(
         - property: confirmed property name (may differ from input if fuzzy-matched)
         - old_value: value before the change
         - new_value: value that was set
-
-    Examples:
-        daz_set_dforce_property("Outfit", "Freeze Simulation", 1.0)
-        daz_set_dforce_property("Hair", "Simulation Object Type", 0)
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -579,10 +535,6 @@ async def daz_get_dforce_surface_properties(
         - material: confirmed material name
         - property_count: number of properties returned
         - properties: list of {name, label, type, value}
-
-    Examples:
-        daz_get_dforce_surface_properties("Outfit", "Fabric")
-        daz_get_dforce_surface_properties("Genesis 8 Female")
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -626,11 +578,6 @@ async def daz_set_dforce_surface_property(
         - property: confirmed property name
         - old_value: value before the change
         - new_value: value after the change
-
-    Examples:
-        daz_set_dforce_surface_property("Outfit", "Collision Offset", 0.5)
-        daz_set_dforce_surface_property("Outfit", "Self Collide", 1, material_name="Fabric")
-        daz_set_dforce_surface_property("Hair", "Dynamics Strength", 0.8)
     """
     def _run() -> dict[str, Any]:
         node = get_scene().resolve_node(node_label)
@@ -668,11 +615,6 @@ async def daz_get_figure_info(figure_label: str) -> dict[str, Any]:
         - active_morph_count: length of active_morphs list
         - fitted_item_count: number of clothing/prop nodes following or parented to this figure
         - subdivision_level: current SubDivision Level value (0 if property absent)
-
-    Examples:
-        daz_get_figure_info("Genesis 9")
-        daz_get_figure_info("Victoria 9")
-        daz_get_figure_info("Michael 8")
     """
     def _run() -> dict[str, Any]:
         fig = get_scene().resolve_node(figure_label)
@@ -713,11 +655,6 @@ async def daz_set_subdivision(node_label: str, level: int) -> dict[str, Any]:
         - property: name of the subdivision property that was set
         - old_level: previous value
         - new_level: value after update
-
-    Examples:
-        daz_set_subdivision("Genesis 9", 2)
-        daz_set_subdivision("Car Prop", 0)
-        daz_set_subdivision("Hair", 1)
 
     Notes:
         Raises ToolError if the node has no subdivision property (e.g. a light
@@ -778,11 +715,6 @@ async def daz_export_fbx(
         - node_count: number of exported nodes
         - include_morphs, apply_current_pose, scale_factor: echoed settings
 
-    Examples:
-        daz_export_fbx("C:/exports/hero.fbx")
-        daz_export_fbx("C:/exports/hero.fbx", node_labels=["Genesis 9", "Sci-Fi Suit"])
-        daz_export_fbx("C:/exports/hero.fbx", scale_factor=0.01, include_morphs=False)
-
     Notes:
         Raises ToolError if the FBX exporter is not installed.  The error message
         lists available exporters so you can choose an alternative format.
@@ -826,11 +758,6 @@ async def daz_export_obj(
         - exported_nodes: list of node labels included in the export
         - node_count: number of exported nodes
         - apply_current_pose, scale_factor: echoed settings
-
-    Examples:
-        daz_export_obj("C:/exports/hero_base.obj")
-        daz_export_obj("C:/exports/suit.obj", node_labels=["Sci-Fi Suit"])
-        daz_export_obj("C:/exports/hero_base.obj", scale_factor=0.01)
 
     Notes:
         OBJ does not support morph targets or animations.  Use ``daz_export_fbx``

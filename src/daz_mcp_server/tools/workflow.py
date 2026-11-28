@@ -348,6 +348,11 @@ def daz_profiles_resource() -> str:
         "`daz_validate_script`, `daz_explain_last_error`, `daz_status` and "
         "read-only scene tools (nodes, selection, cameras, lights, render "
         "settings).\n\n"
+        "Add tool domains after a comma to get only the detailed tools a task "
+        "needs, e.g. DAZ_MCP_PROFILE=desktop,render,camera. Domains: scene, "
+        "figure, camera, render, animation, cinematic, materials, wardrobe, "
+        "content, scripting.\n\n"
         "Set DAZ_MCP_PROFILE=expert to expose the full low-level DAZ operation "
-        "catalogue as well."
+        "catalogue (about 65k tokens of tool descriptions). Worked examples for "
+        "those tools are in daz://guide/tool_examples."
     )

@@ -114,13 +114,6 @@ async def daz_look_at_point(
       - rotatedBones: internal names of the bones that were turned
       - rotations: [{bone, x, y}] pitch/yaw (degrees) each bone kept after
         its joint limits
-
-    Example:
-        # Character looks at point in front of them at eye level
-        daz_look_at_point("Genesis 9", 0, 160, 200, mode="head")
-
-        # Full body turn to look behind
-        daz_look_at_point("Genesis 9", 0, 140, -150, mode="full")
     """
     _check_mode(mode)
 
@@ -162,13 +155,6 @@ async def daz_look_at_character(
       - rotatedBones: internal names of the bones that were turned
       - rotations: [{bone, x, y}] pitch/yaw (degrees) each bone kept after
         its joint limits
-
-    Example:
-        # Alice looks at Bob with head turn
-        daz_look_at_character("Alice", "Bob", mode="head")
-
-        # Bob turns his whole body to face Alice
-        daz_look_at_character("Bob", "Alice", mode="full")
     """
     _check_mode(mode)
 
@@ -211,13 +197,6 @@ async def daz_reach_toward(
       - finalError: remaining hand-to-point distance in cm
       - iterations: solver iterations used
       - bones: the arm chain that was posed
-
-    Example:
-        # Reach right hand toward point in front at chest height
-        daz_reach_toward("Genesis 9", "right", 50, 130, 80)
-
-        # Reach left hand toward object on left side
-        daz_reach_toward("Genesis 9", "left", -60, 100, 50)
 
     Note:
         This uses simplified IK approximation. For precise hand positioning
@@ -272,16 +251,6 @@ async def daz_interactive_pose(
       - alignment: per hand/foot target {anchor, converged, finalError (cm)}
         from dazpy's interaction-recipe limb solver (works on Genesis 3/8/9)
 
-    Example:
-        # Position characters facing each other at conversation distance
-        daz_interactive_pose("Alice", "Bob", "face-each-other", distance=120)
-
-        # Create tight hug
-        daz_interactive_pose("Alice", "Bob", "hug", distance=30)
-
-        # Bob puts arm around Alice's shoulders
-        daz_interactive_pose("Bob", "Alice", "shoulder-arm")
-
     Note:
         These are simplified interaction poses. For natural-looking results,
         you may need to fine-tune positions and rotations using daz_set_property
@@ -317,10 +286,6 @@ async def daz_reset_pose(
 
     Returns:
         Dict with node, bones_reset (count), and transforms_zeroed.
-
-    Examples:
-        daz_reset_pose("Genesis 9")
-        daz_reset_pose("Genesis 9", zero_transforms=True)  # also move to origin
 
     Notes:
         - This does not affect morph values. Use daz_set_morph or daz_set_property
@@ -370,10 +335,6 @@ async def daz_save_pose(
         - pose_name: name stored in the file
         - bone_count: number of bones captured
         - file: absolute path written
-
-    Examples:
-        daz_save_pose("Genesis 9", "Hero Idle", "C:/poses/hero_idle.json")
-        daz_save_pose("Victoria 9", "Sitting Pose", "D:/assets/sitting.json")
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -425,11 +386,6 @@ async def daz_load_pose(
         - pose_name: name from the pose file
         - bones_applied: number of bones whose values were written
         - bones_skipped: number of bones not found on the figure
-
-    Examples:
-        daz_load_pose("Genesis 9", "C:/poses/hero_idle.json")
-        daz_load_pose("Genesis 9", "C:/poses/hero_idle.json", bone_group="arms_only")
-        daz_load_pose("Clone 1", "C:/poses/sitting.json", bone_group="spine")
     """
     if bone_group != "full" and bone_group not in _POSE_BONE_GROUPS:
         raise ToolError(
@@ -513,9 +469,6 @@ async def daz_erc_freeze(
     Returns:
         Dict with success, controllerNode, controllerProperty, freezeNodes,
         propertiesFrozen.
-
-    Examples:
-        daz_erc_freeze("Genesis 8 Female", "MyShape", freeze_nodes=["Genesis 8 Female"])
     """
     payload: dict[str, Any] = {
         "controllerNode": controller_node,

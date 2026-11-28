@@ -180,16 +180,6 @@ async def daz_set_active_camera(camera_label: str) -> dict[str, Any]:
       - camera: label of the camera that was activated
       - previousCamera: label of the previously active camera (or null)
 
-    Example:
-        # Switch to a specific camera
-        daz_set_active_camera("Camera 1")
-
-        # Switch to a custom camera
-        daz_set_active_camera("Close Up Camera")
-
-        # Switch back to default camera
-        daz_set_active_camera("Perspective View")
-
     Note:
         The camera must exist in the scene. Use daz_scene_info() to list
         available cameras. The viewport updates immediately to show the
@@ -230,23 +220,6 @@ async def daz_orbit_camera_around(
       - target: target node label
       - position: camera world position {x, y, z}
       - targetPosition: target world position {x, y, z}
-
-    Example:
-        # Position camera at 45° to the right, slightly above, 200cm away
-        daz_orbit_camera_around("Camera 1", "Genesis 9", distance=200,
-                                angle_horizontal=45, angle_vertical=15)
-
-        # Side view from the left
-        daz_orbit_camera_around("Camera 1", "Genesis 9", distance=150,
-                                angle_horizontal=-90, angle_vertical=0)
-
-        # Bird's eye view
-        daz_orbit_camera_around("Camera 1", "Genesis 9", distance=300,
-                                angle_horizontal=0, angle_vertical=60)
-
-        # Dramatic low angle
-        daz_orbit_camera_around("Camera 1", "Genesis 9", distance=180,
-                                angle_horizontal=25, angle_vertical=-20)
 
     Note:
         Angles use spherical coordinates:
@@ -299,19 +272,6 @@ async def daz_frame_camera_to_node(
       - nodeCenter: node bounding box center {x, y, z}
       - nodeSize: node bounding box size {x, y, z}
 
-    Example:
-        # Frame a character (auto distance)
-        daz_frame_camera_to_node("Camera 1", "Genesis 9")
-
-        # Frame a prop with specific distance
-        daz_frame_camera_to_node("Camera 1", "Sword", distance=50)
-
-        # Frame entire scene
-        daz_frame_camera_to_node("Camera 1", "Scene", distance=500)
-
-        # Close-up on head
-        daz_frame_camera_to_node("Camera 1", "head", distance=30)
-
     Note:
         - Auto-calculated distance is 2.5x the largest bounding box dimension
         - Camera is positioned in front of the node (+Z direction)
@@ -355,20 +315,6 @@ async def daz_save_camera_preset(camera_label: str) -> dict[str, Any]:
         - transforms: Dictionary of property names to values (XTranslate, YTranslate,
                      ZTranslate, XRotate, YRotate, ZRotate, XScale, YScale, ZScale)
 
-    Example:
-        # Save camera position
-        preset = daz_save_camera_preset("Camera 1")
-
-        # Client can store preset data (e.g., in a file or database)
-        import json
-        with open("my_camera_preset.json", "w") as f:
-            json.dump(preset, f)
-
-        # Later, restore the camera
-        with open("my_camera_preset.json") as f:
-            preset = json.load(f)
-        daz_load_camera_preset("Camera 1", preset["preset"])
-
     Note:
         - Preset data is a plain dictionary that can be serialized (JSON, etc.)
         - Includes all transform properties (position, rotation, scale)
@@ -400,19 +346,6 @@ async def daz_load_camera_preset(camera_label: str, preset: dict[str, Any]) -> d
       - success: true on success
       - camera: camera label
       - applied: list of property names that were applied
-
-    Example:
-        # Load previously saved preset
-        with open("my_camera_preset.json") as f:
-            preset = json.load(f)
-
-        result = daz_load_camera_preset("Camera 1", preset["preset"])
-        print(f"Applied properties: {result['applied']}")
-
-        # Apply same preset to multiple cameras
-        cameras = ["Camera 1", "Camera 2", "Camera 3"]
-        for cam in cameras:
-            daz_load_camera_preset(cam, preset["preset"])
 
     Note:
         - Preset can be applied to any camera, not just the original
@@ -664,10 +597,6 @@ async def daz_list_lights() -> dict[str, Any]:
         - light_count: number of lights
         - lights: list of {index, label, name, type, position, flux, enabled}
 
-    Examples:
-        daz_list_lights()
-        # → {"light_count": 3, "lights": [{"label": "Key Light", ...}]}
-
     Notes:
         - ``type`` is the DazScript class name (e.g. "DzSpotLight", "DzDistantLight").
         - ``flux`` is in DAZ Studio's internal units (roughly equivalent to
@@ -711,12 +640,6 @@ async def daz_create_light(
     Returns:
         Dict with label, type, position, and flux.
 
-    Examples:
-        daz_create_light("spot", "Key Light", x=150, y=250, z=200, flux=10000,
-                         aim_at_label="Genesis 9")
-        daz_create_light("distant", "Sun", x=0, y=500, z=0, flux=5000)
-        daz_create_light("point", "Candle", x=0, y=80, z=50, flux=2000)
-
     Notes:
         - For complex multi-light setups prefer daz_apply_lighting_preset.
         - Use daz_list_lights to verify the light was added.
@@ -757,10 +680,6 @@ async def daz_list_cameras() -> dict[str, Any]:
         Dict with:
         - camera_count: number of cameras
         - cameras: list of {index, label, name, type, position, focal_length}
-
-    Examples:
-        daz_list_cameras()
-        # → {"camera_count": 2, "cameras": [{"label": "Camera 1", ...}]}
     """
     def _run() -> dict[str, Any]:
         cams = [{"index": c.index, "label": c.label, "name": c.name, "type": c.type,
@@ -796,12 +715,6 @@ async def daz_create_camera(
 
     Returns:
         Dict with label, position, and focal_length.
-
-    Examples:
-        daz_create_camera("Close-up Cam", x=0, y=160, z=120,
-                          aim_at_label="Genesis 9", focal_length=85)
-        daz_create_camera("Wide Shot", x=-200, y=180, z=350,
-                          aim_at_label="Genesis 9")
 
     Notes:
         - Use daz_set_active_camera to switch the active viewport camera.

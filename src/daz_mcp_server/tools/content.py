@@ -35,10 +35,6 @@ async def daz_list_categories(parent_path: str = "") -> dict[str, Any]:
 
     Returns:
         Dict with parent, categories (list of {name, path, duf_count}), and count.
-
-    Example:
-        daz_list_categories()                      # top-level: People, Props, Environments...
-        daz_list_categories("People/Genesis 9")    # sub-folders: Characters, Clothing, Hair...
     """
     def _run() -> dict[str, Any]:
         cats = get_scene().content_categories(parent_path)
@@ -65,10 +61,6 @@ async def daz_browse_category(
 
     Returns:
         Dict with category, items (list of {name, filename, full_path}), and count.
-
-    Example:
-        daz_browse_category("People/Genesis 9/Hair")
-        daz_browse_category("Props/Furniture")
     """
     def _run() -> dict[str, Any]:
         files = get_scene().content_files(category_path)
@@ -338,13 +330,6 @@ async def daz_save_prop_asset(
         Dict with success, node, outputPath, baseDataPath (the resolved content
         directory), vendorName, productName, itemName.
 
-    Examples:
-        daz_save_prop_asset(
-            "Long Wavy Hair",
-            "C:/Users/me/Documents/DAZ 3D/Studio/My Library/Props/MyHair/My Hair.duf",
-            vendor_name="MyStudio", product_name="Custom Hair", item_name="Long Wavy Hair",
-        )
-
     Notes:
         - Live-verified: writes correct ``.duf`` + ``data/.../*.dsf`` files,
           fully silent (no dialog), confirmed round-trip-loadable via
@@ -421,12 +406,6 @@ async def daz_save_wearable_preset(
 
     Returns:
         Dict with success and outputPath.
-
-    Examples:
-        daz_save_wearable_preset(
-            "Genesis 8 Female",
-            "C:/Users/me/Documents/DAZ 3D/Studio/My Library/Presets/Wearables/My Hair.duf",
-        )
 
     Notes:
         - Bundles **every** item currently fit/parented to the figure, not

@@ -36,9 +36,11 @@ DAZ Studio save a `.dsa` file whose returned path you then pass to
 `daz_run_script_job`. Never pass `daz_run_script_job` a path from your own
 sandbox: the file must exist on the DAZ Studio machine.
 
-The detailed tools named later in this document require the expert profile.
-Set `DAZ_MCP_PROFILE=expert` in the MCP server environment and restart the MCP
-client when doing low-level development or one-off scene surgery. The expert
+The detailed tools named later in this document require the expert profile,
+or a profile with their domain added (`DAZ_MCP_PROFILE=desktop,render,camera`;
+see `daz://profiles`). Set it in the MCP server environment and restart the
+MCP client when doing low-level development or one-off scene surgery. Worked
+examples for those tools are in `daz://guide/tool_examples`. The expert
 profile changes visibility only; it uses the same implementations as compact.
 
 ---

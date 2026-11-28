@@ -131,10 +131,6 @@ async def daz_create_shot_sequence(
         - totalFrames, sequenceType, subject
         - continuity: 180-degree-rule issues (empty when every camera is on one side)
 
-    Example:
-        daz_create_shot_sequence("shot-reverse-shot", ["Alice", "Bob"], duration=240)
-        # OTS_Bob_over_Alice (0-119), OTS_Alice_over_Bob (120-239)
-
     Notes:
         - Multi-shot sequences use frame ranges: render each camera for its range
         - Use daz_set_active_camera() to preview each camera angle
@@ -219,36 +215,6 @@ async def daz_animate_conversation(
         - totalFrames: Total animation length
         - beatCount: Number of dialogue beats processed
 
-    Example:
-        # Create a 3-beat conversation
-        result = daz_animate_conversation(
-            "Alice",
-            "Bob",
-            [
-                {
-                    "speaker": "Alice",
-                    "startFrame": 0,
-                    "endFrame": 60,
-                    "emotion": "happy",
-                    "intensity": 0.8
-                },
-                {
-                    "speaker": "Bob",
-                    "startFrame": 60,
-                    "endFrame": 120,
-                    "emotion": "surprised",
-                    "intensity": 0.9
-                },
-                {
-                    "speaker": "Alice",
-                    "startFrame": 120,
-                    "endFrame": 180,
-                    "emotion": "neutral"
-                }
-            ]
-        )
-        # Result shows 3 beats applied with emotion morphs and look-at animations
-
     Notes:
         - Characters automatically look at whoever is speaking
         - Emotion morphs are applied at beat start and held until beat end
@@ -324,7 +290,6 @@ async def daz_create_scene(
 
     Args:
         description: Natural language description of the scene.
-            Examples:
             - "romantic dinner for two"
             - "job interview scene"
             - "professional portrait"
@@ -345,41 +310,6 @@ async def daz_create_scene(
         - cameras: List of {type, purpose, label, shotId, position, focalLength, ...}
         - continuity: 180-degree-rule issues between the first two characters
         - suggestions: List of suggestions for improving the scene
-
-    Example:
-        # Romantic dinner scene
-        result = daz_create_scene(
-            "romantic dinner for two",
-            ["Alice", "Bob"]
-        )
-        # Creates:
-        # - Positions Alice and Bob facing each other
-        # - Warm romantic lighting (2 spot lights)
-        # - Wide shot camera
-        # - Over-shoulder camera (for conversation)
-        # - Suggestions: add table, plates, candles
-
-        # Portrait setup
-        result = daz_create_scene(
-            "professional portrait",
-            ["Genesis 9"]
-        )
-        # Creates:
-        # - Three-point portrait lighting
-        # - Close-up camera (50cm)
-        # - Medium close-up camera (90cm)
-        # - Suggestions: adjust expression, add backdrop
-
-        # Job interview
-        result = daz_create_scene(
-            "job interview",
-            ["Interviewer", "Candidate"]
-        )
-        # Creates:
-        # - Characters positioned facing each other
-        # - Professional three-point lighting
-        # - Wide and medium shot cameras
-        # - Suggestions: add desk, chairs, office props
 
     What Gets Created:
         1. **Lighting**: Scene-appropriate lighting setup (spot lights)
@@ -563,10 +493,6 @@ async def daz_animate_camera_movement(
         - description: Human-readable description of movement
         - intensity: Applied intensity value
         - endPosition: Camera position at end_frame
-
-    Example:
-        daz_animate_camera_movement("Camera 1", "dolly-in", 0, 180, intensity=1.0)
-        daz_animate_camera_movement("Camera 1", "handheld-shake", 0, 300, intensity=0.3)
     """
     if not camera_label:
         raise ToolError("camera_label is required")
@@ -644,43 +570,6 @@ async def daz_create_camera_path(
         - frameRange: {start, end} frame range
         - aimAtTarget: Target node label if specified; aimPoint: the point aimed at
         - shot: the applied shot (``dazpy.shots.Shot.to_dict()``)
-
-    Example:
-        # Simple 3-waypoint path
-        daz_create_camera_path(
-            "Camera 1",
-            [
-                {"position": {"x": 0, "y": 160, "z": 500}, "frame": 0},
-                {"position": {"x": 200, "y": 180, "z": 300}, "frame": 90},
-                {"position": {"x": 0, "y": 200, "z": 100}, "frame": 180}
-            ],
-            easing="smooth"
-        )
-
-        # Tracking shot following character
-        daz_create_camera_path(
-            "Camera 1",
-            [
-                {"position": {"x": -100, "y": 160, "z": 300}, "frame": 0},
-                {"position": {"x": 100, "y": 160, "z": 300}, "frame": 120}
-            ],
-            aim_at_target="Genesis 9"
-        )
-
-        # Circular reveal
-        import math
-        radius = 300
-        center_x, center_z = 0, 0
-        waypoints = []
-        for i in range(8):
-            angle = (i / 8) * 2 * math.pi
-            x = center_x + radius * math.sin(angle)
-            z = center_z + radius * math.cos(angle)
-            waypoints.append({
-                "position": {"x": x, "y": 160, "z": z},
-                "frame": i * 30
-            })
-        daz_create_camera_path("Camera 1", waypoints, easing="linear")
 
     Notes:
         - Waypoints are automatically sorted by frame; frames must be unique
@@ -803,28 +692,6 @@ async def daz_create_character_path(
         - totalDistance: Total distance traveled (cm)
         - note: Reminder about walking cycle animation
 
-    Example:
-        # Simple straight path
-        daz_create_character_path(
-            "Genesis 9",
-            [
-                {"position": {"x": -200, "y": 0, "z": 0}, "frame": 0},
-                {"position": {"x": 0, "y": 0, "z": 0}, "frame": 60},
-                {"position": {"x": 200, "y": 0, "z": 0}, "frame": 120}
-            ],
-            walking_style="casual"
-        )
-
-        # Character walks across room
-        daz_create_character_path(
-            "Alice",
-            [
-                {"position": {"x": -300, "y": 0, "z": 100}, "frame": 0},
-                {"position": {"x": 300, "y": 0, "z": 100}, "frame": 180}
-            ],
-            walking_style="hurried"
-        )
-
     Notes:
         - Character automatically rotates to face direction of movement
         - Creates 3 position keyframes + 1 rotation keyframe per waypoint
@@ -922,39 +789,6 @@ async def daz_arrange_characters(
         - facing: Facing direction
         - count: Number of characters arranged
 
-    Example:
-        # Line up 5 characters
-        daz_arrange_characters(
-            ["Alice", "Bob", "Charlie", "Diana", "Eve"],
-            arrangement="line",
-            spacing=100,
-            facing="forward"
-        )
-
-        # Semicircle for group portrait
-        daz_arrange_characters(
-            ["Person1", "Person2", "Person3", "Person4"],
-            arrangement="semicircle",
-            spacing=120,
-            facing="forward"
-        )
-
-        # Conversation circle
-        daz_arrange_characters(
-            ["Alice", "Bob", "Charlie"],
-            arrangement="conversation-circle",
-            spacing=100,
-            facing="center",
-            center_position={"x": 0, "y": 0, "z": 200}
-        )
-
-        # Triangle formation
-        daz_arrange_characters(
-            ["Leader", "Left", "Right"],
-            arrangement="triangle",
-            spacing=90
-        )
-
     Notes:
         - Formations centered at center_position (default: origin)
         - Line: Arranged left-to-right along X axis
@@ -1037,47 +871,6 @@ async def daz_choreograph_action(
         - positions: List of dicts with character, position {x, y, z}, rotation
         - frameRange: {start, end} frame range
         - suggestions: List of recommended next steps
-
-    Example:
-        # Handshake between two business people
-        result = daz_choreograph_action(
-            "handshake",
-            ["Alice", "Bob"],
-            start_frame=0,
-            duration=60
-        )
-        # Positions characters facing each other
-        # Suggestions include using daz_reach_toward for hands
-
-        # Emotional hug
-        result = daz_choreograph_action(
-            "hug",
-            ["Mother", "Child"],
-            start_frame=30,
-            duration=120
-        )
-        # Positions very close, facing each other
-        # Suggests using daz_interactive_pose for arms
-
-        # Action fight scene
-        result = daz_choreograph_action(
-            "fight",
-            ["Hero", "Villain"],
-            start_frame=0,
-            duration=180
-        )
-        # Positions at fighting distance
-        # Suggests combat poses and angry emotions
-
-        # Romantic dance
-        result = daz_choreograph_action(
-            "dance",
-            ["Dancer1", "Dancer2"],
-            start_frame=0,
-            duration=240
-        )
-        # Positions for partner dance
-        # Suggests dance poses and path animation
 
     Notes:
         - All actions require exactly 2 characters
@@ -1162,9 +955,6 @@ async def daz_setup_shot_coverage(
         - cameras: list of {name, label, shotId, position, focalLength, size}
         - cameraCount
         - suggestions: recommended next steps
-
-    Example:
-        daz_setup_shot_coverage("Alice", coverage_type="interview")
     """
     del auto_aim  # always aimed
     valid_types = list(sl.COVERAGE_PRESETS)
@@ -1277,16 +1067,6 @@ async def daz_cover_conversation(
           speaker?, line?} (speaker is absent on the establishing master)
         - continuity: line-crossing issues, plus jump cuts (< 30 degrees at a
           similar size) between consecutive beats of a conversation
-
-    Example:
-        daz_cover_conversation("Alice", "Bob", beats=[
-            {"speaker": "Alice", "start": 0, "end": 59, "line": "You came back."},
-            {"speaker": "Bob", "start": 60, "end": 119, "line": "I had to."},
-        ], establish_frames=24)
-        # 000_MST_Alice-Bob (0-23), 001_OTS_Alice_over_Bob (24-59),
-        # 002_OTS_Bob_over_Alice (60-119)
-
-        daz_cover_conversation("Alice", "Bob")   # master, two-shot, OTS pair, singles
     """
     if not char_a or not char_b or char_a == char_b:
         raise ToolError("char_a and char_b must be two different character labels")
@@ -1384,37 +1164,6 @@ async def daz_create_camera_rig(
         - cameras: List of dicts with name, label, angle, focalLength,
           heightOffset, position (world), reused
         - suggestions: List of recommended next steps
-
-    Example:
-        # 3-camera rig for product visualization
-        result = daz_create_camera_rig(
-            rig_name="ProductRig",
-            center_position={"x": 0, "y": 100, "z": 0},
-            camera_count=3,
-            radius=200,
-            focal_lengths=[50, 50, 50]
-        )
-        # Creates 3 cameras at 120° intervals, all 200cm from center
-
-        # 8-camera bullet-time rig
-        result = daz_create_camera_rig(
-            rig_name="BulletTime",
-            center_position={"x": 0, "y": 150, "z": 0},
-            camera_count=8,
-            radius=300,
-            height_variation=20,
-            focal_lengths=[85, 85, 85, 85, 85, 85, 85, 85]
-        )
-        # Creates 8 cameras at 45° intervals for smooth frozen-time effect
-
-        # 4-camera interview rig with varied focal lengths
-        result = daz_create_camera_rig(
-            rig_name="InterviewRig",
-            camera_count=4,
-            radius=250,
-            focal_lengths=[35, 50, 85, 85]
-        )
-        # Wide, medium, two closeups at different angles
 
     Notes:
         - All cameras parented to rig controller node
@@ -1545,31 +1294,6 @@ async def daz_animate_light(
         dict with keys: light, movementType, startFrame, endFrame, targetIntensity,
         keyframesCreated (count), keyframes (list of {frame, value}), suggestions.
 
-    Examples:
-        # Candle flicker over 5 seconds
-        result = daz_animate_light(
-            "Point Light 1", movement_type="flicker",
-            start_frame=0, end_frame=149, intensity=800, flicker_amount=0.4
-        )
-
-        # Dramatic fade-in (lights come up over 2 seconds)
-        result = daz_animate_light(
-            "Spot Light 1", movement_type="fade-in",
-            start_frame=0, end_frame=59, intensity=5000
-        )
-
-        # Police strobe effect
-        result = daz_animate_light(
-            "Spot Light 2", movement_type="strobe",
-            start_frame=0, end_frame=90, intensity=10000, strobe_interval=3
-        )
-
-        # Breathing heartbeat pulse (3 pulses over 4 seconds)
-        result = daz_animate_light(
-            "Rim Light", movement_type="pulse",
-            start_frame=0, end_frame=119, intensity=2000, pulse_count=3
-        )
-
     Notes:
         - All keyframes are added to the light's Flux property
         - "color-cycle" attempts Color/Red, Color/Green, Color/Blue properties;
@@ -1638,37 +1362,6 @@ async def daz_create_light_sequence(
     Returns:
         dict with keys: sequenceType, startFrame, endFrame, lightsCreated (list),
         totalKeyframes, keyframes (list), suggestions.
-
-    Examples:
-        # Full day-to-night transition over 10 seconds
-        result = daz_create_light_sequence(
-            sequence_type="day-to-night",
-            start_frame=0, end_frame=299
-        )
-        # Creates/animates: Sun_Key (8000→0 lux), Sky_Fill (2000→100)
-
-        # Romantic candlelight scene
-        result = daz_create_light_sequence(
-            sequence_type="romantic",
-            subject_label="Genesis 9",
-            start_frame=0, end_frame=180
-        )
-        # Creates: Candle_Key (flickering 800 lux), Soft_Fill (400 lux constant)
-
-        # Action scene climax with flash
-        result = daz_create_light_sequence(
-            sequence_type="action-tension",
-            start_frame=0, end_frame=90
-        )
-        # Creates: Action_Key, Action_Rim, Flash_Light (10,000+ lux at climax)
-
-        # Interrogation with growing tension
-        result = daz_create_light_sequence(
-            sequence_type="interrogation",
-            subject_label="Suspect",
-            start_frame=0, end_frame=150
-        )
-        # Creates: Overhead_Key (2000→5000 lux), Reveal_Spot (0→3000 at 75%)
 
     Notes:
         - Light names are fixed per sequence (e.g. "Sun_Key", "Candle_Key") so
@@ -1754,31 +1447,6 @@ async def daz_plan_shot(
             - character: {steps[]}
             - toolSequence: ordered list of suggested tool calls to execute
         - shot: the planned shot (``dazpy.shots.Shot.to_dict()``)
-
-    Examples:
-        # Plan a dramatic close-up
-        plan = daz_plan_shot(
-            shot_type="close-up",
-            subject_label="Genesis 9",
-            camera_label="Camera 1",
-            mood="dramatic"
-        )
-        # Returns exact camera position, 85mm focal length, rembrandt lighting config
-
-        # Plan a wide establishing shot
-        plan = daz_plan_shot(
-            shot_type="wide-shot",
-            subject_label="Alice",
-            mood="happy",
-            composition_rule="rule-of-thirds"
-        )
-
-        # Plan a tense over-shoulder
-        plan = daz_plan_shot(
-            shot_type="over-shoulder",
-            subject_label="Bob",
-            mood="tense"
-        )
 
     Notes:
         - No scene changes are made; this is a read-only advisory call
@@ -1970,50 +1638,6 @@ async def daz_create_storyboard(
         aim point), angle, startFrame, endFrame, durationFrames,
         durationSeconds, description, action, dialogue.
 
-    Examples:
-        # 3-shot dialogue scene
-        result = daz_create_storyboard(
-            title="Cafe Scene",
-            shots=[
-                {
-                    "label": "Establishing",
-                    "shotType": "wide-shot",
-                    "subjectLabel": "Alice",
-                    "durationFrames": 60,
-                    "description": "Cafe interior, Alice enters"
-                },
-                {
-                    "label": "Alice CU",
-                    "shotType": "close-up",
-                    "subjectLabel": "Alice",
-                    "durationFrames": 90,
-                    "dialogue": "I can't believe you're here."
-                },
-                {
-                    "label": "Bob Reaction",
-                    "shotType": "medium-close-up",
-                    "subjectLabel": "Bob",
-                    "durationFrames": 75,
-                    "action": "Bob turns, surprised"
-                }
-            ]
-        )
-        # Creates 3 cameras: Cafe Scene_Cam1/2/3
-        # Timeline: frames 0-224 (7.5 seconds)
-
-        # Action sequence with mixed shot sizes
-        result = daz_create_storyboard(
-            title="Fight",
-            shots=[
-                {"label": "Wide", "shotType": "wide-shot", "durationFrames": 30},
-                {"label": "Impact", "shotType": "extreme-close-up",
-                 "subjectLabel": "Hero", "angle": 45, "durationFrames": 15},
-                {"label": "Recovery", "shotType": "medium-shot",
-                 "subjectLabel": "Hero", "durationFrames": 60}
-            ],
-            frames_per_shot=30
-        )
-
     Notes:
         - Maximum 20 shots per storyboard
         - Camera nodes are named <title>_Cam1, _Cam2, etc. unless overridden
@@ -2180,10 +1804,6 @@ async def daz_set_focus_point(
         propertiesSet, dofPreview (near/far limits of sharpness in cm from
         the thin-lens hyperfocal formula; far is null for infinity), suggestions.
 
-    Examples:
-        daz_set_focus_point("Camera 1", target_label="Genesis 9", f_stop=1.8)
-        daz_set_focus_point("Camera 1", focal_distance=150, f_stop=4.0)
-
     Notes:
         - DOF effect is only visible in Iray/3Delight renders, not the viewport
         - Use daz_animate_focus_pull to animate a rack focus between subjects
@@ -2277,11 +1897,6 @@ async def daz_animate_focus_pull(
         fStop, focalDistanceProperty, startFrame, endFrame, pullStartFrame,
         pullEndFrame, keyframes[], pullDurationFrames, pullDurationSeconds
         (at 30 fps), suggestions.
-
-    Examples:
-        daz_animate_focus_pull("Camera 1", from_target="Alice", to_target="Bob",
-                               start_frame=0, end_frame=119,
-                               hold_from_frames=30, hold_to_frames=30, f_stop=1.8)
 
     Notes:
         - DOF is enabled on the camera automatically
@@ -2392,28 +2007,6 @@ async def daz_set_scene_atmosphere(
         changeCount, currentEnvironmentMode, results, environmentModeReference,
         suggestions.
 
-    Examples:
-        # Set to scene-lights-only mode (required before lighting presets)
-        result = daz_set_scene_atmosphere(environment_mode=3)
-
-        # HDRI dome at reduced intensity so scene lights dominate
-        result = daz_set_scene_atmosphere(
-            environment_mode=1,
-            environment_intensity=0.2,
-            draw_dome=True
-        )
-
-        # Rotate dome to match key light direction
-        result = daz_set_scene_atmosphere(dome_rotation=135)
-
-        # Outdoor scene with visible sky but dimmed ambient
-        result = daz_set_scene_atmosphere(
-            environment_mode=2,
-            environment_intensity=0.4,
-            sun_light_intensity=0.6,
-            draw_dome=True
-        )
-
     Notes:
         - The Environment node is always at Scene.getNode(1) in DAZ Studio
         - Property names vary across DAZ Studio versions; the tool tries multiple names
@@ -2478,20 +2071,6 @@ async def daz_apply_visual_style(
         environmentMode, lights (list of {role, label, flux, angle}),
         lightingRatios ({key, fill, rim, keyToFill, keyToRim}), suggestions.
 
-    Examples:
-        # Classic film look on Genesis 9
-        result = daz_apply_visual_style("cinematic", subject_label="Genesis 9")
-
-        # Darker noir at 80% intensity
-        result = daz_apply_visual_style("noir", subject_label="Alice", intensity=0.8)
-
-        # High-key commercial look, then fine-tune
-        result = daz_apply_visual_style("high-key", subject_label="Product")
-        daz_set_property("Style_Fill", "Flux", 6000)  # boost fill further
-
-        # Fantasy glow style for group scene
-        result = daz_apply_visual_style("fantasy", subject_label="Hero", intensity=1.2)
-
     Notes:
         - Creates lights named Style_Key, Style_Fill, Style_Rim (reuses if existing)
         - Sets environment to mode 3 (Scene Only) automatically
@@ -2554,30 +2133,6 @@ async def daz_export_node_config(
     Returns:
         dict with keys: outputPath, nodeCount, propertyCount, morphCount,
         nodeLabels (list of captured nodes), fileSizeBytes, suggestions.
-
-    Examples:
-        # Export entire scene setup (all figures, cameras, lights)
-        result = daz_export_node_config("C:/projects/scene01_hero.json")
-
-        # Export only characters (poses + morphs)
-        result = daz_export_node_config(
-            "C:/shots/pose_library/alice_surprised.json",
-            node_labels=["Alice", "Bob"],
-            include_types=["transforms", "morphs"]
-        )
-
-        # Export camera rig only
-        result = daz_export_node_config(
-            "C:/presets/interview_cameras.json",
-            node_labels=["Camera A", "Camera B", "Camera C"],
-            include_types=["transforms", "cameras"]
-        )
-
-        # Export lighting setup
-        result = daz_export_node_config(
-            "C:/presets/rembrandt_lights.json",
-            include_types=["transforms", "lights"]
-        )
 
     Notes:
         - Morphs are only captured if their value is non-zero (active morphs only)
@@ -2664,28 +2219,6 @@ async def daz_import_node_config(
     Returns:
         dict with keys: inputPath, totalNodes, successCount, failureCount,
         skippedCount, results (per-node detail), suggestions.
-
-    Examples:
-        # Restore a full scene setup
-        result = daz_import_node_config("C:/projects/scene01_hero.json")
-
-        # Import only Alice's pose from a multi-character file
-        result = daz_import_node_config(
-            "C:/shots/pose_library/crowd_setup.json",
-            node_labels=["Alice"]
-        )
-
-        # Apply a camera preset, ignoring if cameras don't exist
-        result = daz_import_node_config(
-            "C:/presets/interview_cameras.json",
-            skip_missing=True
-        )
-
-        # Import lighting config from a different scene's export
-        result = daz_import_node_config("C:/presets/rembrandt_lights.json")
-        # Check which lights were found
-        for r in result["results"]:
-            print(r["node"], r["status"], r.get("applied", []))
 
     Notes:
         - Node matching is exact label matching — rename nodes in the scene if needed
@@ -2791,35 +2324,6 @@ async def daz_time_expression(
         intensity, appliedMorphs, bodyAdjustments, notFound, keyframesSet,
         durationFrames, holdFrames.
 
-    Examples:
-        # Alice looks surprised at frame 60, holds 20 frames, fades over 15
-        result = daz_time_expression(
-            "Alice", "surprised", peak_frame=60,
-            ease_in_frames=8, hold_frames=20, ease_out_frames=15
-        )
-        # Keyframes: neutral@52 → peak@60 → peak@80 → neutral@95
-
-        # Instant happy snap at frame 30 (no ease-in), 2-second hold at 30fps
-        result = daz_time_expression(
-            "Bob", "happy", peak_frame=30,
-            ease_in_frames=0, hold_frames=60, ease_out_frames=20,
-            intensity=0.9
-        )
-
-        # Sad expression with neutral baseline to clear previous state
-        result = daz_time_expression(
-            "Alice", "sad", peak_frame=120,
-            ease_in_frames=20, hold_frames=40, ease_out_frames=30,
-            baseline_frame=90
-        )
-
-        # Subtle confident look that doesn't fade (holds to end of scene)
-        result = daz_time_expression(
-            "Hero", "confident", peak_frame=45,
-            ease_in_frames=15, hold_frames=200, ease_out_frames=0,
-            intensity=0.5
-        )
-
     Notes:
         - Uses the same morph candidate lists as daz_set_emotion; first match wins
         - notFound morphs are reported but do not raise errors
@@ -2895,51 +2399,6 @@ async def daz_sync_character_beats(
         results (list of per-character daz_time_expression results),
         schedule (list of {character, emotion, peakFrame} for overview),
         suggestions.
-
-    Examples:
-        # Two characters react to shocking news — Alice first, Bob 5 frames later
-        result = daz_sync_character_beats(
-            beat_frame=90,
-            characters=[
-                {"label": "Alice", "emotion": "surprised"},
-                {"label": "Bob",   "emotion": "fearful", "intensity": 0.6},
-            ]
-        )
-        # Alice peaks at 90, Bob peaks at 95
-
-        # Four-character group reaction with custom stagger
-        result = daz_sync_character_beats(
-            beat_frame=60,
-            characters=[
-                {"label": "Hero",    "emotion": "confident", "intensity": 0.9},
-                {"label": "Villain", "emotion": "angry",     "intensity": 0.8},
-                {"label": "Ally",    "emotion": "fearful"},
-                {"label": "Bystander", "emotion": "surprised", "intensity": 0.4},
-            ],
-            stagger_frames=3,
-            hold_frames=30
-        )
-        # Hero@60, Villain@63, Ally@66, Bystander@69
-
-        # Simultaneous reaction (no stagger) — all peak at same frame
-        result = daz_sync_character_beats(
-            beat_frame=45,
-            characters=[
-                {"label": "A", "emotion": "happy"},
-                {"label": "B", "emotion": "happy"},
-            ],
-            stagger_frames=0
-        )
-
-        # Mix of automatic and manual offsets
-        result = daz_sync_character_beats(
-            beat_frame=120,
-            characters=[
-                {"label": "Lead",    "emotion": "angry"},
-                {"label": "Support", "emotion": "sad", "stagger_offset": 15},
-            ]
-        )
-        # Lead@120, Support@135 (manual offset overrides stagger_frames)
 
     Notes:
         - Each character is processed sequentially; the full batch may take a

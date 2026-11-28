@@ -312,6 +312,40 @@ def test_unknown_profile_names_every_choice():
     assert "compact, desktop, expert" in result.stderr
 
 
+def test_domain_profile_adds_only_that_domain():
+    from daz_mcp_server._profile import domain_tool_names
+    compact = set(_profile_snapshot("compact")["tools"])
+    render = set(_profile_snapshot("compact,render")["tools"])
+    assert render == compact | (domain_tool_names("render") & render)
+    assert "daz_render_async" in render and "daz_set_property" not in render
+    desktop_camera = set(_profile_snapshot("desktop,camera")["tools"])
+    assert "daz_orbit_camera_around" in desktop_camera and "daz_execute" in desktop_camera
+
+
+def test_domains_alone_imply_compact():
+    snapshot = _profile_snapshot("render")
+    assert snapshot["profile"] == "compact,render"
+    assert DEFAULT_TOOLS < set(snapshot["tools"])
+
+
+def test_every_expert_tool_belongs_to_a_domain_or_the_base_profiles():
+    from daz_mcp_server._profile import DOMAINS, domain_tool_names
+    covered = set(_profile_snapshot("desktop")["tools"]).union(
+        *(domain_tool_names(d) for d in DOMAINS))
+    assert set(_profile_snapshot("expert")["tools"]) <= covered
+
+
+def test_unknown_domain_names_every_domain():
+    env = os.environ.copy()
+    env["DAZ_MCP_PROFILE"] = "compact,nope"
+    result = subprocess.run(
+        [sys.executable, "-c", "import daz_mcp_server.server"],
+        capture_output=True, text=True, env=env,
+    )
+    assert result.returncode != 0
+    assert "render" in result.stderr and "cinematic" in result.stderr
+
+
 def test_profiles_resource_describes_desktop():
     text = workflow.daz_profiles_resource()
     assert "DAZ_MCP_PROFILE=desktop" in text

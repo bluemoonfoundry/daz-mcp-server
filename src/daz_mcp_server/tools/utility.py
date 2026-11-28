@@ -243,10 +243,6 @@ async def daz_find_actions(
     Returns:
         Dict with query, count, scanned, truncated, and
         matches[{className, simpleText, description, defaultMenu, actionGroup}].
-
-    Examples:
-        daz_find_actions("ERC Freeze")
-        daz_find_actions("DzStrandHairCreateNodeAction")
     """
     # Stays on its registered script: dazpy has no DzActionMgr API, and this
     # is read-only discovery (it never triggers an action).
@@ -282,21 +278,6 @@ async def daz_batch_set_properties(
       - successCount: Number of successful operations
       - failureCount: Number of failed operations
       - total: Total number of operations attempted
-
-    Example:
-        # Set multiple properties on different nodes
-        daz_batch_set_properties([
-            {"nodeLabel": "Genesis 9", "propertyName": "XTranslate", "value": 100},
-            {"nodeLabel": "Genesis 9", "propertyName": "YRotate", "value": 45},
-            {"nodeLabel": "Camera 1", "propertyName": "ZTranslate", "value": 300}
-        ])
-
-        # Apply multiple morphs to a character
-        daz_batch_set_properties([
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMSmile", "value": 0.5},
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMEyesWide", "value": 0.3},
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMBrowsUp", "value": 0.4}
-        ])
 
     Note:
         This is significantly more efficient than calling daz_set_property

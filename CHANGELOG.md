@@ -49,7 +49,20 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
   the scene, overwriting files, irreversible conversions, arbitrary
   DazScript).
 
+- Tool domains for the restricted profiles: `DAZ_MCP_PROFILE=desktop,render`
+  adds just the render tools. Domains: `scene`, `figure`, `camera`, `render`,
+  `animation`, `cinematic`, `materials`, `wardrobe`, `content`, `scripting`.
+  `compact,render` costs about 10k tokens of tool descriptions; `expert`
+  about 65k.
+- `scripts/profile_budget.py` prints each profile's tool-list size, and
+  `tests/test_profile_budget.py` holds the context budgets CI enforces.
+
 ### Changed
+
+- The `Example:` sections of the expert tools' descriptions moved to the
+  new `daz://guide/tool_examples` guide, and `daz_load_morph_pro`'s
+  description is shorter. The expert tool list drops from about 77k to
+  65k tokens.
 
 - `daz_fetch_artifact` downloads through the server's `/artifacts` route
   instead of reading the path from the MCP host's disk, so it works when the

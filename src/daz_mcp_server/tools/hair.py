@@ -82,9 +82,6 @@ async def daz_create_strand_hair(
     Returns:
         ``{"request_id": "script-XXXXXXXX", "status": "queued", "submitted_at": "..."}``
         (with ``auto_confirm``: the request's final result)
-
-    Examples:
-        daz_create_strand_hair("Genesis 8 Female")
     """
     # Stays a registered script: DzStrandHairCreateNodeAction opens a modal
     # confirmation dialog (only a human or UI automation can accept it).
@@ -118,12 +115,6 @@ async def daz_list_strand_hair_nodes() -> dict[str, Any]:
         Dict with keys:
         - count: number of Strand-Based Hair nodes found
         - nodes: list of {label, name, target, has_geometry, materials}
-
-    Examples:
-        daz_list_strand_hair_nodes()
-        # → {"count": 1, "nodes": [{"label": "Strand-Based Hair",
-        #     "target": "Genesis 8 Female", "has_geometry": true,
-        #     "materials": [""]}]}
     """
     def _run() -> dict[str, Any]:
         nodes = get_scene().strand_hair_nodes()

@@ -57,19 +57,6 @@ async def daz_set_keyframe(
       - frame: frame number
       - value: value set at the keyframe
 
-    Example:
-        # Animate character moving right (0 to 100cm over 30 frames)
-        daz_set_keyframe("Genesis 9", "XTranslate", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "XTranslate", frame=30, value=100)
-
-        # Animate rotation (0 to 90 degrees over 60 frames)
-        daz_set_keyframe("Genesis 9", "YRotate", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "YRotate", frame=60, value=90)
-
-        # Animate morph (fade in smile)
-        daz_set_keyframe("Genesis 9", "PHMSmile", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "PHMSmile", frame=15, value=0.8)
-
     Note:
         - DAZ Studio interpolates between keyframes automatically
         - Setting a keyframe at an existing frame updates the value
@@ -102,23 +89,6 @@ async def daz_get_keyframes(
     Returns:
       - keyframes: Array of {frame, value} objects
       - count: Number of keyframes
-
-    Example:
-        # Get keyframes for a property
-        result = daz_get_keyframes("Genesis 9", "XTranslate")
-        print(f"Found {result['count']} keyframes:")
-        for kf in result['keyframes']:
-            print(f"  Frame {kf['frame']}: {kf['value']}")
-
-        # Copy keyframes to another property
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_set_keyframe("Genesis 8", "XTranslate", kf['frame'], kf['value'])
-
-        # Check if property is animated
-        result = daz_get_keyframes("Genesis 9", "YRotate")
-        if result['count'] > 0:
-            print("Property is animated")
 
     Note:
         - Returns empty array if property has no keyframes
@@ -157,15 +127,6 @@ async def daz_remove_keyframe(
       - frame: frame number
       - removed: true if keyframe existed and was removed, false if no keyframe at that frame
 
-    Example:
-        # Remove specific keyframe
-        daz_remove_keyframe("Genesis 9", "XTranslate", frame=15)
-
-        # Remove all keyframes one by one
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_remove_keyframe("Genesis 9", "XTranslate", kf['frame'])
-
     Note:
         - If no keyframe exists at the frame, removed=false (not an error)
         - Other keyframes remain unchanged
@@ -200,17 +161,6 @@ async def daz_clear_animation(
       - property: property label
       - removed: number of keyframes removed
 
-    Example:
-        # Clear animation from a property
-        result = daz_clear_animation("Genesis 9", "XTranslate")
-        print(f"Removed {result['removed']} keyframes")
-
-        # Clear all transform animations
-        transforms = ["XTranslate", "YTranslate", "ZTranslate",
-                      "XRotate", "YRotate", "ZRotate"]
-        for prop in transforms:
-            daz_clear_animation("Genesis 9", prop)
-
     Note:
         - Removes all keyframes in a single operation
         - More efficient than calling daz_remove_keyframe() repeatedly
@@ -244,22 +194,6 @@ async def daz_set_frame(frame: int) -> dict[str, Any]:
       - success: true
       - frame: new current frame
       - previousFrame: frame number before the change
-
-    Example:
-        # Jump to specific frame
-        daz_set_frame(30)
-
-        # Render each frame of animation
-        info = daz_get_animation_info()
-        for frame in range(info['startFrame'], info['endFrame'] + 1):
-            daz_set_frame(frame)
-            daz_render(output_path=f"frame_{frame:04d}.png")
-
-        # Preview keyframes
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_set_frame(kf['frame'])
-            # ... preview or inspect ...
 
     Note:
         - Scene updates to show animated state at the frame
@@ -296,16 +230,6 @@ async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any
       - endFrame: new end frame
       - previousStart: previous start frame
       - previousEnd: previous end frame
-
-    Example:
-        # Set 120-frame animation (4 seconds at 30fps)
-        daz_set_frame_range(0, 119)
-
-        # Set 300-frame animation (10 seconds at 30fps)
-        daz_set_frame_range(0, 299)
-
-        # Set custom range starting from frame 10
-        daz_set_frame_range(10, 100)
 
     Note:
         - Frame range is inclusive (both start and end frames are included)
@@ -351,25 +275,6 @@ async def daz_get_animation_info() -> dict[str, Any]:
       - fps: frames per second
       - totalFrames: total number of frames (endFrame - startFrame + 1)
       - durationSeconds: animation duration in seconds
-
-    Example:
-        # Get timeline info
-        info = daz_get_animation_info()
-        print(f"Current frame: {info['currentFrame']}")
-        print(f"Range: {info['startFrame']}-{info['endFrame']}")
-        print(f"Duration: {info['durationSeconds']} seconds")
-        print(f"FPS: {info['fps']}")
-
-        # Render entire animation
-        info = daz_get_animation_info()
-        for frame in range(info['startFrame'], info['endFrame'] + 1):
-            daz_set_frame(frame)
-            daz_render(output_path=f"output/frame_{frame:04d}.png")
-
-        # Check if at end of animation
-        info = daz_get_animation_info()
-        if info['currentFrame'] >= info['endFrame']:
-            print("At end of animation")
 
     Note:
         - FPS is typically 30 in DAZ Studio
