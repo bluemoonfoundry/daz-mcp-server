@@ -10,6 +10,10 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_undo(steps=1, redo=False)` (desktop profile and up, `scene` domain):
+  steps DAZ Studio's undo stack back or forward up to 50 steps and returns
+  the captions it stepped over plus what Edit > Undo / Redo would show next;
+  `steps=0` only reports the stack. Expert now lists 169 tools.
 - **`desktop` tool profile** (`DAZ_MCP_PROFILE=desktop`) for Claude Desktop and
   other clients that cannot write files on the DAZ Studio machine. The compact
   job tools need a `.dsa` file that already exists there, so in Claude Desktop

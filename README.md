@@ -134,8 +134,8 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 13 direct scripting and read-only tools, for Claude Desktop) or `expert` (all 168 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
-| `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous render tools (`daz_render`, `daz_render_animation`, ...) wait before returning an error that names the still-running request |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 169 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous tools (`daz_render`, `daz_render_animation`, `daz_run_dforce_simulation`, `daz_recipe_render`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
 
@@ -164,6 +164,7 @@ there (`DAZ_MCP_PROFILE=desktop`). It keeps all ten compact tools and adds:
 - `daz_write_script` — have DAZ Studio save a `.dsa` file and return its path, for `daz_run_script_job` (keeps `getScriptFileName()` and relative `include()` working)
 - `daz_script_help`, `daz_validate_script`, `daz_explain_last_error`, `daz_status`
 - read-only scene tools: `daz_get_node`, `daz_find_nodes`, `daz_get_selected_nodes`, `daz_list_cameras`, `daz_list_lights`, `daz_get_render_settings`
+- `daz_undo` — undo or redo the last changes on DAZ Studio's undo stack and report their captions
 
 To add only the detailed tools a task needs, list tool domains after the
 profile: `DAZ_MCP_PROFILE=desktop,render,camera` is the desktop profile plus
@@ -3704,7 +3705,7 @@ daz-mcp-server/
 │       ├── recipe.py          # Scene recipes: validate, plan, apply, observe, render; compact profile (5 tools)
 │       ├── spatial.py         # World position, bounding box, distance, layout (7 tools)
 │       ├── transform.py       # Node properties, batch ops, visibility, selection (8 tools)
-│       ├── scene.py           # Load/save, hierarchy, checkpoints (11 tools)
+│       ├── scene.py           # Load/save, hierarchy, checkpoints, undo (12 tools)
 │       ├── figure.py          # Posing, look-at, IK, interaction, pose library, rigging (10 tools)
 │       ├── morph.py           # Morphs, emotions, body language, gaze (7 tools)
 │       ├── camera_light.py    # Cameras, lights, presets, mood/time-of-day (15 tools)
@@ -3729,7 +3730,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (168 tools registered; 10 visible in the default `compact` profile, 23 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (169 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

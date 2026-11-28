@@ -46,6 +46,7 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_save_scene`, `daz_save_scene_copy`: Save current or copy scene.
 - `daz_get_selected_nodes`: Query current DAZ Studio selection.
 - `daz_delete_node`: Remove a node from the scene.
+- `daz_undo(steps, redo)`: Step DAZ Studio's undo stack back (or forward) and report the captions it stepped over; `steps=0` only reads the stack. One tool call may leave several undo steps or none, so check `undone` and `next_undo`. For rollback over many changes, use `daz_save_scene_state` / `daz_restore_scene_state`.
 
 ## Strand-Based Hair
 - `daz_create_strand_hair(target_node_label)`: Creates a native Strand-Based Hair node

@@ -18,7 +18,7 @@
 ## Architecture Summary
 - **Version:** 0.10.0 (source of truth: `pyproject.toml`; `tests/test_version_consistency.py` checks the docs and the server match it)
 - **Bridge:** Connects to DazScriptServer (port 18811) through `dazpy` (`dazpy.aio.AsyncDazClient` for protocol calls, the sync scene API via `run_dazpy()`); tools never build HTTP requests themselves.
-- **Registry:** 168 tools registered across 20 tool modules.
+- **Registry:** 169 tools registered across 20 tool modules.
 - **Structure:** `_mcp.py` holds the shared FastMCP instance; `tools/__init__.py` imports every module so `@mcp.tool()` decorators fire at import time. Put new tools in the module for their domain (`_profile.DOMAINS` maps domains to modules).
 - **Profiles:** `compact` (default, tag `default`), `desktop` (adds tag `desktop`), `expert` (everything), plus per-domain add-ons (`_profile.py`). `daz://profiles` is generated from the tags.
 - **Scene recipes:** `tools/recipe.py` wraps `dazpy.recipe` (see src/daz_mcp_server/guides/recipe.md).

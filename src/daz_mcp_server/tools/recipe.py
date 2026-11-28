@@ -47,9 +47,8 @@ recipe names an asset, give a path string or an asset reference object:
 ``type`` (expected content type) and ``resolved`` (a pin written by tools).
 Precedence: ``path`` > ``sku`` > ``product`` > ``find``.  ``find`` searches the
 content browser when ``DAZ_BROWSER_URL`` is set and reachable, otherwise
-Studio's own search; several matches return an ``ambiguous_asset`` error whose
-``allowed`` lists candidates (``product (sku): path``) to pin, so ``find`` plus
-validate is how to discover assets (daz://guide/recipe).  An ``asset_ref``
+Studio's own search; an ambiguous ``find`` lists candidates to pin in the
+error's ``allowed`` (daz://guide/recipe).  An ``asset_ref``
 object from a content-browser tool can be pasted in as is.  Actors also accept:
 - ``node``: take over the figure with that Scene-pane label if it exists,
   otherwise create the figure from ``asset`` and label it ``node``.
@@ -182,15 +181,13 @@ async def daz_recipe_render(
 ) -> dict[str, Any]:
     """Render the recipe's shots (all, or the shot ids in ``shots``).
 
-    Last step of validate -> plan -> apply -> render.  Returns
-    ``{shots: [{shot_id, camera_label, output, status, result}]}``.  Waits up to
-    DAZ_MCP_SYNC_WAIT_SECONDS (default 300) in all; shots still rendering then
-    come back with their status and ``done: false``, ``pending`` (request ids)
-    and a ``hint``: collect each with ``daz_observe_job(id, 'result')``.  A shot
-    that fails has ``status: failed`` and ``result.error``.  Refuses with
-    ``{ok: false, reason, observe}`` when the recipe is not applied, has pending
-    changes or conflicts, or a shot camera was changed by hand; apply first, or
-    pass ``force=True`` to render the scene as it is.
+    Last step of validate -> plan -> apply -> render.  Returns ``{shots: [{shot_id,
+    camera_label, output, status, result}]}``, waiting up to 300 s in all
+    (DAZ_MCP_SYNC_WAIT_SECONDS); unfinished shots come back with ``done: false``
+    and ``pending`` ids for ``daz_observe_job``.  Refuses with ``{ok: false,
+    reason, observe}`` when the recipe is not applied, has pending changes or
+    conflicts, or a shot camera was changed by hand; apply first, or pass
+    ``force=True`` to render the scene as it is.
     """
     def _submit() -> dict:
         out = dz_recipe.render(recipe, get_scene(), shots=shots, force=force, wait=False)

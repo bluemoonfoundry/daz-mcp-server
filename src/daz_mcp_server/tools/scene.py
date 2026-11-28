@@ -12,7 +12,7 @@ from dazpy import DazSceneState
 from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, READ_ONLY
-from .._mcp import mcp, _execute_by_id
+from .._mcp import mcp, _execute, _execute_by_id
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error, run_tool
 
@@ -426,3 +426,63 @@ async def daz_list_checkpoints() -> dict[str, Any]:
         for name, data in sorted(_CHECKPOINTS.items())
     ]
     return {"checkpoints": items, "count": len(items)}
+
+
+# ---------------------------------------------------------------------------
+# Undo / redo (DzUndoStack)
+# ---------------------------------------------------------------------------
+
+_MAX_UNDO_STEPS = 50
+
+# Steps the global undo stack and reports what it stepped over. Stops early
+# when the stack runs out. ``undo()``/``redo()`` return false on failure in
+# current builds; older builds return nothing, so only an explicit false stops.
+_UNDO_SCRIPT = """(function(){
+    var a = getArguments()[0] || {};
+    var st = UndoStack;
+    function count(fn) { return typeof st[fn] === "function" ? st[fn]() : null; }
+    var done = [];
+    for (var i = 0; i < a.steps; i++) {
+        if (a.redo ? !st.canRedo() : !st.canUndo()) break;
+        var caption = String(a.redo ? st.getRedoCaption() : st.getUndoCaption());
+        if ((a.redo ? st.redo() : st.undo()) === false) break;
+        done.push(caption);
+    }
+    return {
+        done: done,
+        can_undo: st.canUndo(), can_redo: st.canRedo(),
+        undo_caption: String(st.getUndoCaption()), redo_caption: String(st.getRedoCaption()),
+        undo_steps: count("getNumUndoItems"), redo_steps: count("getNumRedoItems")
+    };
+})()"""
+
+
+@mcp.tool(tags={"desktop"}, annotations=CREATE)
+async def daz_undo(steps: int = 1, redo: bool = False) -> dict[str, Any]:
+    """Undo (``redo=True``: redo) the last ``steps`` changes, as Edit > Undo does.
+
+    Stops early when the stack runs out; ``steps=0`` only reports the stack.
+    A tool call can leave several undo steps or none (renders, saves), so read
+    the captions. For a rollback over many changes use
+    daz_save_scene_state / daz_restore_scene_state.
+
+    Args:
+        steps: Steps to undo or redo, 0-50 (default 1).
+        redo: Redo instead of undo.
+
+    Returns:
+        ``undone`` / ``redone`` (captions, most recent first), ``next_undo``,
+        ``next_redo``, ``can_undo``, ``can_redo``, ``undo_steps``, ``redo_steps``.
+    """
+    if not 0 <= steps <= _MAX_UNDO_STEPS:
+        raise ToolError(f"steps must be 0-{_MAX_UNDO_STEPS}; got {steps}")
+    data = await _execute(_UNDO_SCRIPT, {"steps": steps, "redo": redo})
+    return {
+        ("redone" if redo else "undone"): data.get("done", []),
+        "next_undo": data.get("undo_caption") or None,
+        "next_redo": data.get("redo_caption") or None,
+        "can_undo": data.get("can_undo"),
+        "can_redo": data.get("can_redo"),
+        "undo_steps": data.get("undo_steps"),
+        "redo_steps": data.get("redo_steps"),
+    }

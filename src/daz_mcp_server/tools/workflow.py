@@ -353,7 +353,7 @@ def daz_profiles_resource() -> str:
         "and adds direct scripting (`daz_execute` runs DazScript and returns its "
         "result, `daz_submit_script` queues inline DazScript as a job, and "
         "`daz_write_script` has DAZ Studio save a .dsa file and returns its path "
-        "for `daz_run_script_job`) plus read-only scene tools. Its "
+        "for `daz_run_script_job`), read-only scene tools and `daz_undo`. Its "
         f"{len(desktop_extra)} extra tools: {_code_list(desktop_extra)}.\n\n"
         "Add tool domains after a comma to get only the detailed tools a task "
         "needs, e.g. DAZ_MCP_PROFILE=desktop,render,camera. Domains: "

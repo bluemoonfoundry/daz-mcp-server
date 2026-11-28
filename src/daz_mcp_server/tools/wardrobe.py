@@ -397,22 +397,15 @@ async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, 
     node.  Use ``daz_set_dforce_property`` to tune modifier settings before
     calling this tool.
 
-    There is no way to control how much is simulated per call from here.
-    ``DzSimulationMgr.simulate()``'s time-range argument does not affect the
-    actual simulated duration — verified live (Bug-Katalog #21): a 0-frame
-    range and a 30-frame range produced bit-identical results, and
-    pre-setting the scene's anim range first made no difference either. The
-    real duration comes from DAZ Studio's own Simulation Settings > Duration
-    panel and can currently only be changed through the DAZ Studio UI.
+    The simulated duration comes only from Studio's Simulation Settings >
+    Duration (UI only; a scripted time range is ignored, Bug-Katalog #21).
+
+    Waits up to 300 s (DAZ_MCP_SYNC_WAIT_SECONDS), reporting progress; a sim
+    still running then returns an error naming its request id.
 
     Args:
         node_label: Display label of the clothing or hair node to simulate.
             When omitted the entire scene is simulated.
-
-    The simulation runs as an async job; this call waits for it (reporting
-    progress) for up to DAZ_MCP_SYNC_WAIT_SECONDS (default 300). If it is
-    still running then, the error names the request id: collect the result
-    with daz_get_request_result or stop it with daz_cancel_request.
 
     Returns:
         Dict with keys:
