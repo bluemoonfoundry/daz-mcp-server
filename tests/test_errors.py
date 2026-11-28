@@ -70,8 +70,31 @@ class TestHandleDazpyErrorExistingBehaviorUnchanged:
             handle_dazpy_error(exc)
         assert "bad();" in str(ctx.value)
 
-    def test_unmapped_exception_reraised_as_is(self):
-        """Exceptions with no explicit mapping are re-raised unchanged."""
-        exc = ValueError("not a dazpy error")
-        with pytest.raises(ValueError):
-            handle_dazpy_error(exc)
+    def test_unmapped_exception_becomes_tool_error_with_type(self, capsys):
+        """Non-dazpy exceptions map to a ToolError naming the type and message,
+        and the traceback goes to stderr (a4m.9)."""
+        try:
+            raise ValueError("not a dazpy error")
+        except ValueError as exc:
+            with pytest.raises(ToolError) as ctx:
+                handle_dazpy_error(exc)
+        assert str(ctx.value) == "ValueError: not a dazpy error"
+        assert isinstance(ctx.value.__cause__, ValueError)
+        assert "Traceback" in capsys.readouterr().err
+
+    def test_key_error_message_is_readable(self):
+        """KeyError's repr-quoted message still names the missing key."""
+        with pytest.raises(ToolError, match="KeyError: 'label'"):
+            handle_dazpy_error(KeyError("label"))
+
+    def test_tool_error_passes_through_unchanged(self):
+        """A ToolError (e.g. StillRunningError) is re-raised as the same object."""
+        original = ToolError("already actionable")
+        with pytest.raises(ToolError) as ctx:
+            handle_dazpy_error(original)
+        assert ctx.value is original
+
+    def test_unmapped_dazpy_error_uses_its_message(self):
+        """A dazpy error with no specific mapping keeps its own message."""
+        with pytest.raises(ToolError, match="something odd"):
+            handle_dazpy_error(daz_exc.DazError("something odd"))

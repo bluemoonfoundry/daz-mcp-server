@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import traceback
 from typing import Callable, TypeVar
 
 from fastmcp.exceptions import ToolError
@@ -15,11 +17,17 @@ _T = TypeVar("_T")
 
 
 def handle_dazpy_error(exc: Exception) -> None:
-    """Re-raise a dazpy exception as a ToolError with a helpful message.
+    """Re-raise *exc* as a ToolError with a helpful message.
 
     Call this inside an except block:  handle_dazpy_error(exc)
-    The function always raises; it never returns normally.
+    The function always raises; it never returns normally. A ToolError passes
+    through unchanged. dazpy exceptions get specific messages; anything else
+    (a KeyError or ValueError from a tool body, say) becomes
+    ``ToolError("<Type>: <message>")`` with its traceback logged to stderr, so
+    the model sees an actionable message instead of a generic internal error.
     """
+    if isinstance(exc, ToolError):
+        raise exc
     if isinstance(exc, daz_exc.ConnectionError):
         raise ToolError(
             "Cannot connect to DAZ Studio. Ensure DAZ Studio is running with "
@@ -61,7 +69,14 @@ def handle_dazpy_error(exc: Exception) -> None:
             ) from exc
         note = incompatible_note() if exc.status_code == 404 else None
         raise ToolError(f"{exc}\n{note}" if note else str(exc)) from exc
-    raise exc
+    if isinstance(exc, daz_exc.DazError):
+        raise ToolError(str(exc) or type(exc).__name__) from exc
+    # stdout carries the MCP stdio protocol; diagnostics go to stderr only.
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    message = str(exc)
+    raise ToolError(
+        f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+    ) from exc
 
 
 async def run_tool(fn: Callable[[], _T]) -> _T:
