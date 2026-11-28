@@ -8,8 +8,8 @@ from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import mcp
-from .._client import get_scene
-from .._errors import run_tool
+from .._client import get_async_daz_client, get_scene
+from .._errors import handle_dazpy_error, run_tool
 from .render import daz_wait_for_request
 
 
@@ -385,13 +385,52 @@ async def daz_get_dforce_influence_weights(node_label: str) -> dict[str, Any]:
 
 
 
+# Stopgap until the dazpy floor includes the fix for daz-script-server-42c8:
+# dazpy <= 2.17's run_dforce_simulation script tests the DzError returned by
+# simulate()/customSimulate() for truthiness, so every run -- successful or
+# not -- reports "[object Object]". This mirrors the fixed dazpy script.
+# Replace with scene.run_dforce_simulation(nodes, wait=False) once the floor
+# moves (daz-mcp-server issue filed with this change).
+_DFORCE_SIMULATE_SCRIPT = """(function(){
+    var a = getArguments()[0] || {};
+    function dzErrorResult(e) {
+        var code = (e && typeof e.valueOf === "function") ? e.valueOf() : (e || 0);
+        if (!code) return {error: null, code: 0};
+        var msg = (typeof getErrorMessage === "function") ? getErrorMessage(e) : "error";
+        return {error: msg + " (code " + code + ")", code: code};
+    }
+    function hasDForceNodes() {
+        for (var i = 0; i < Scene.getNumNodes(); i++) {
+            var o = Scene.getNode(i).getObject();
+            if (!o || typeof o.getNumModifiers !== "function") continue;
+            for (var m = 0; m < o.getNumModifiers(); m++) {
+                var md = o.getModifier(m);
+                if (md && /DForce/.test(md.className())) return true;
+            }
+        }
+        return false;
+    }
+    var mgr = App.getSimulationMgr();
+    var engine = mgr.getActiveSimulationEngine();
+    if (!engine) return {error: "no active simulation engine", code: -1};
+    engine.getGlobalSimulationSettings().startFromMemorizedPose = false;
+    if (a.element_id !== null && a.element_id !== undefined) {
+        var node = Scene.findNodeByElementID(a.element_id);
+        if (!node) return {error: "node not found: elementID " + a.element_id, code: -1};
+        return dzErrorResult(engine.customSimulate([node]));
+    }
+    if (!hasDForceNodes()) return {error: "no dForce-enabled nodes in the scene", code: -1};
+    return dzErrorResult(mgr.simulate());
+})()"""
+
+
 @mcp.tool(annotations=CREATE)
 async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, Any]:
     """Run dForce cloth or hair simulation.
 
     Triggers the DAZ Studio simulation engine (``DzSimulationMgr``) for all
     simulatable nodes in the scene, or limits the simulation to a single node
-    when ``node_label`` is provided (the node is selected before the sim runs).
+    when ``node_label`` is provided.
 
     dForce modifiers must already be present on the target clothing or hair
     node.  Use ``daz_set_dforce_property`` to tune modifier settings before
@@ -414,13 +453,15 @@ async def daz_run_dforce_simulation(node_label: str | None = None) -> dict[str, 
         - request_id: the simulation job's request id
     """
     target = node_label or "all simulatable nodes"
-
-    def _submit() -> str:
-        scene = get_scene()
-        nodes = [scene.resolve_node(node_label)] if node_label else None
-        return scene.run_dforce_simulation(nodes, wait=False)
-
-    request_id = await run_tool(_submit)
+    element_id = None
+    if node_label:
+        element_id = await run_tool(
+            lambda: get_scene().resolve_node(node_label).describe().element_id)
+    try:
+        request_id = await get_async_daz_client().execute_async_submit(
+            _DFORCE_SIMULATE_SCRIPT, {"element_id": element_id})
+    except DazError as exc:
+        handle_dazpy_error(exc)
     result = await daz_wait_for_request(request_id, poll_interval_seconds=2.0)
     if result.get("status") == "cancelled":
         return {"success": False, "node": target, "status": "cancelled",

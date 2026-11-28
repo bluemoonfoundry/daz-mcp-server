@@ -322,6 +322,13 @@ Requires dazpy 2.17.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_run_dforce_simulation` reported every simulation as "dForce
+  simulation failed: [object Object]", including successful ones (dazpy 2.17
+  reads the `DzError` that `simulate()` returns as an error whenever it is
+  set). It now reads the error code, so success is reported as success and a
+  failure carries Studio's message and code; a whole-scene run with no
+  dForce-enabled node says so. Verified live on DS4 4.24 (whole scene and a
+  single outfit).
 - A tool that fails with an exception that isn't from dazpy (a `KeyError` or
   `ValueError` in the tool body, say) now returns a tool error naming the
   exception type and message, with the traceback on stderr, instead of a
