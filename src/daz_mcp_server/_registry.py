@@ -479,6 +479,16 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
 
     var updated = [];
     var errors = [];
+    // Requested weights per vertex: {vertexIndex: {boneName: weight}}. All
+    // bones are collected first so that setting several bones at one vertex
+    // in one call doesn't let each bone dilute the previous one.
+    var wanted = {};
+    var maps = {};
+
+    function want(boneName, idx, w) {
+        if (!wanted[idx]) wanted[idx] = {};
+        wanted[idx][boneName] = Math.max(0, w);
+    }
 
     for (var boneName in boneWeights) {
         var bone = figure.findBone(boneName);
@@ -493,22 +503,24 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
             binding.setWeights(freshMap);
             skin.addBoneBinding(binding);
         }
-
         var wm = binding.getWeights();
         if (!wm || wm.getNumWeights() !== numVerts) {
             wm = new DzWeightMap();
             wm.setNumWeights(numVerts);
+            binding.setWeights(wm);
         }
+        maps[boneName] = wm;
 
         var spec = boneWeights[boneName];
         var count = 0;
         if (spec && typeof spec.length === "number") {
-            // dense: float[numVerts]
+            // dense: float[numVerts]; only vertices whose weight changes are touched
             if (spec.length !== numVerts) {
                 errors.push(boneName + ": dense array length " + spec.length + " != vertex count " + numVerts);
             } else {
                 for (var i = 0; i < numVerts; i++) {
-                    wm.setFloatWeight(i, parseFloat(spec[i]));
+                    var dw = parseFloat(spec[i]);
+                    if (dw !== wm.getFloatWeight(i)) want(boneName, i, dw);
                 }
                 count = numVerts;
             }
@@ -517,18 +529,45 @@ _SET_SKIN_WEIGHTS_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
             for (var key in spec) {
                 var idx = parseInt(key, 10);
                 if (isNaN(idx) || idx < 0 || idx >= numVerts) { errors.push(boneName + ": vertex index out of range: " + key); continue; }
-                wm.setFloatWeight(idx, parseFloat(spec[key]));
+                want(boneName, idx, parseFloat(spec[key]));
                 count++;
             }
         }
-
-        binding.setWeights(wm);
         updated.push({ bone: boneName, weightsSet: count });
     }
 
-    // Bug-Katalog #30: without this call none of the
-    // weight writes above reach the deformer, and other bones' weights at
-    // the touched vertices are not renormalized to sum back to 1.0.
+    // Normalize ourselves: checkAndNormalize() alone dilutes the weights just
+    // written instead of lowering the other bones' (verified live, DS4 4.24:
+    // 1.0 read back as 0.03-0.29). At each touched vertex the requested bones
+    // keep their weights (scaled down only if they sum above 1) and every
+    // other bone is scaled to fill the remainder.
+    var others = [];
+    for (var k = 0; k < skin.getNumBoneBindings(); k++) {
+        var bb = skin.getBoneBinding(k);
+        var bn = bb.getBone() ? bb.getBone().getName() : null;
+        if (!(bn in maps) && bb.getWeights()) others.push(bb.getWeights());
+    }
+    for (var v in wanted) {
+        var vi = parseInt(v, 10);
+        var req = wanted[v];
+        var total = 0;
+        for (var rb in req) total += req[rb];
+        var scaleReq = total > 1 ? 1 / total : 1;
+        var remainder = Math.max(0, 1 - total * scaleReq);
+        var otherSum = 0;
+        for (var o = 0; o < others.length; o++) otherSum += others[o].getFloatWeight(vi);
+        if (otherSum > 0) {
+            var s = remainder / otherSum;
+            for (var o2 = 0; o2 < others.length; o2++) {
+                var x = others[o2].getFloatWeight(vi);
+                if (x) others[o2].setFloatWeight(vi, x * s);
+            }
+        }
+        for (var rb2 in req) maps[rb2].setFloatWeight(vi, req[rb2] * scaleReq);
+    }
+
+    // Bug-Katalog #30: without this call none of the weight writes above reach
+    // the deformer.
     skin.checkAndNormalize();
 
     return {

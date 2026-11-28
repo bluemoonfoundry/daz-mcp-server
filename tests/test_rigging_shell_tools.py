@@ -173,3 +173,14 @@ def test_shell_visibility_scripts_refuse_non_shell_nodes():
         script = _REGISTRY[sid][1]
         assert 'inherits("DzGeometryShellNode")' in script
         assert "function resolveNode" in script  # elementID / Parent/Label lookups
+
+
+def test_skin_weight_script_normalizes_other_bones_itself():
+    """checkAndNormalize() alone diluted the weights just written (1.0 read back
+    as 0.03-0.29 live, vtm); the script must scale the *other* bones' weights at
+    each touched vertex and apply all requested bones together."""
+    from daz_mcp_server._registry import _REGISTRY
+    script = _REGISTRY["vangard-set-skin-weights"][1]
+    assert "getNumBoneBindings" in script and "remainder" in script
+    assert script.index("var wanted = {}") < script.index("for (var v in wanted)")
+    assert script.index("for (var v in wanted)") < script.index("skin.checkAndNormalize()")

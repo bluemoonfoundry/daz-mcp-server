@@ -538,10 +538,11 @@ async def daz_set_skin_weights(
 ) -> dict[str, Any]:
     """Write per-vertex skin weights for one or more bones of a figure.
 
-    After writing, Studio re-normalizes every touched vertex so its weights
-    across all bones sum to 1 (lowering the other bones' weights there): no
-    need to zero the parent bone first, but the change to the other bones'
-    weights is permanent. Missing bone bindings are created.
+    At each vertex you set, the given bones get exactly those weights (scaled
+    down only if they sum above 1) and every other bone's weight there is
+    scaled so the total is 1: no need to zero the parent bone first, but the
+    change to the other bones' weights is permanent. Missing bone bindings
+    are created.
 
     Args:
         figure_label: The figure (label, name, elementID or path); not a prop.
