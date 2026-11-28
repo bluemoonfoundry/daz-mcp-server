@@ -1,4 +1,4 @@
-"""Tool modules for the Vangard DAZ MCP server.
+"""Tool modules for the DAZ MCP server.
 
 Importing each module here registers its @mcp.tool() decorators.
 server.py does: from . import tools

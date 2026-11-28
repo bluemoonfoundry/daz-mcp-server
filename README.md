@@ -3720,8 +3720,7 @@ daz-mcp-server/
 ├── tests/
 │   └── test_server.py         # Test suite with respx mocks
 ├── pyproject.toml             # Project config (version, dependencies)
-├── ASYNC_OPERATIONS.md        # Design doc for async rendering system
-├── IMPLEMENTATION_PLAN.md     # Phased feature roadmap
+├── docs/archive/              # Archived design docs (implementation plan, async design)
 └── README.md
 ```
 
