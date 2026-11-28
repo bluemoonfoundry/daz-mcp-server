@@ -5615,17 +5615,20 @@ Returns:
 
 ### `daz_get_performance_stats`
 
-**read-only** · profiles: `scripting` domain, expert
+**read-only** · profiles: compact, desktop, `scripting` domain, expert
 
-_No parameters._
+| Parameter | Type | Default | Required |
+|---|---|---|---|
+| `reset` | bool | `False` |  |
 
 ```text
-Tool call statistics for this MCP server session.
+Where this session's time went: per-tool timings, time inside tools
+(``tool_busy_s``) versus between calls (``between_calls_s``, the model's
+share) and a call ``timeline``. Covers calls since server start or the last
+reset, from the first call's start to the last call's end.
 
-Returns ``tools`` (per tool: ``calls``, ``errors``, ``total_ms``, ``avg_ms``,
-``max_ms``), ``total_calls`` and ``total_errors``. Counts start when the MCP
-server starts and cover every tool call except this one and
-daz_explain_last_error.
+Args:
+    reset: Return the stats, then clear them, to time one task on its own.
 ```
 
 ### `daz_get_property_metadata`

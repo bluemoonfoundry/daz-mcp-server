@@ -693,16 +693,21 @@ async def daz_auto_improve_scene() -> dict[str, Any]:
     return {"validation": validation, "fixed": fixed, "count": len(fixed)}
 
 
-@mcp.tool(annotations=READ_ONLY)
-async def daz_get_performance_stats() -> dict[str, Any]:
-    """Tool call statistics for this MCP server session.
+@mcp.tool(tags={"default"}, annotations=READ_ONLY)
+async def daz_get_performance_stats(reset: bool = False) -> dict[str, Any]:
+    """Where this session's time went: per-tool timings, time inside tools
+    (``tool_busy_s``) versus between calls (``between_calls_s``, the model's
+    share) and a call ``timeline``. Covers calls since server start or the last
+    reset, from the first call's start to the last call's end.
 
-    Returns ``tools`` (per tool: ``calls``, ``errors``, ``total_ms``, ``avg_ms``,
-    ``max_ms``), ``total_calls`` and ``total_errors``. Counts start when the MCP
-    server starts and cover every tool call except this one and
-    daz_explain_last_error.
+    Args:
+        reset: Return the stats, then clear them, to time one task on its own.
     """
-    return _session_stats.performance_stats()
+    stats = _session_stats.performance_stats()
+    if reset:
+        _session_stats.reset()
+        stats["reset"] = True
+    return stats
 
 
 @mcp.tool(tags={"desktop"}, annotations=READ_ONLY)

@@ -134,19 +134,20 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `30.0` | Request timeout in seconds (increase for long renders) |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (10 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 171 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 171 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous tools (`daz_render`, `daz_render_animation`, `daz_run_dforce_simulation`, `daz_recipe_render`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
 
 The default `compact` profile is the normal model-facing API. It keeps tool
-selection predictable by exposing ten task tools (four job tools, a quick preview and five scene-recipe tools):
+selection predictable by exposing eleven task tools (four job tools, a quick preview, five scene-recipe tools and session timing):
 
 - `daz_inspect_scene` — inspect the scene before acting
 - `daz_observe_job` — poll, collect, or cancel a queued job
 - `daz_run_script_job` — queue a `.dsa`/`.ds` script file on the DAZ Studio machine as an async job
 - `daz_preview` — a fast viewport render of the scene, returned as an image (check framing and poses in a second or two)
 - `daz_fetch_artifact` — fetch an output declared by that job's manifest (render jobs declare their images), downloaded through the DAZ server so it works from another machine; `thumbnail=` for a cheap preview
+- `daz_get_performance_stats` — where this session's time went: per-tool timings, time inside tools versus between calls, and a call timeline; `reset=true` starts a fresh measurement
 - `daz_recipe_validate`, `daz_recipe_plan`, `daz_recipe_apply`, `daz_recipe_observe`, `daz_recipe_render` — declarative scene recipes: validate → plan → apply → render, with hand-edit conflict handling (`ask` / `recipe_wins` / `scene_wins` / per-path `resolutions`). Schema: `daz://recipe/schema` resource; guide: [`src/daz_mcp_server/guides/recipe.md`](src/daz_mcp_server/guides/recipe.md)
 
 Static DazScript guidance is available as the `daz://help/{topic}` resource,
@@ -157,7 +158,7 @@ The compact job tools run `.dsa` files that already exist on the DAZ Studio
 machine, which suits clients that can write files there (Claude Code, an IDE
 agent). **Claude Desktop cannot**: a script it writes lives in its own sandbox,
 so the path it passes does not exist on your PC. Use the `desktop` profile
-there (`DAZ_MCP_PROFILE=desktop`). It keeps all ten compact tools and adds:
+there (`DAZ_MCP_PROFILE=desktop`). It keeps all eleven compact tools and adds:
 
 - `daz_execute` — run inline DazScript and get its result back
 - `daz_submit_script` — queue inline DazScript as a background job (observe it with `daz_observe_job`)

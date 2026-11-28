@@ -11,6 +11,12 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_get_performance_stats` is now in the compact profile and reports where a
+  session's time went: a `session` block with `span_s`, `tool_busy_s`,
+  `between_calls_s`, `tool_share_pct` and a per-call `timeline` (with the gap
+  before each call). `reset=true` returns the stats and clears them, so one
+  task can be timed on its own.
+
 - `daz_save_wearable_preset` can re-save a preset repeatedly, as a product
   workflow needs: `overwrite=True` answers Studio's "File Already Exists"
   prompt (an existing file is refused without it, before any dialog opens);

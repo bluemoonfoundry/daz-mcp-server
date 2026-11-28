@@ -16,6 +16,7 @@ from daz_mcp_server.tools import workflow
 
 DEFAULT_TOOLS = {
     "daz_fetch_artifact",
+    "daz_get_performance_stats",
     "daz_inspect_scene",
     "daz_run_script_job",
     "daz_observe_job",
