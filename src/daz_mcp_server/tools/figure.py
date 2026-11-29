@@ -10,6 +10,7 @@ from typing import Any, Literal
 from fastmcp.exceptions import ToolError
 
 from dazpy import DazPose
+from dazpy.exceptions import UnsupportedRigError
 
 from .._annotations import CREATE, DESTRUCTIVE, EDIT
 from .._mcp import mcp, _execute_by_id
@@ -179,8 +180,8 @@ async def daz_reach_toward(
 ) -> dict[str, Any]:
     """Position character's arm to reach toward a world-space point.
 
-    Iteratively rotates the arm chain to bring the hand to the point
-    (dazpy ``DazSkeleton.hand_to_target``), within the joints' limits.
+    Rotates the arm chain to bring the palm to the point, within the joints'
+    limits (Genesis 9: dazpy ``pose_upper_body``; other rigs: ``hand_to_target``).
 
     Args:
         character_label: Display label or internal name of the character.
@@ -207,12 +208,28 @@ async def daz_reach_toward(
 
     def _run() -> dict[str, Any]:
         skel = get_scene().resolve_node(character_label)
-        # 40 iterations: dazpy's default 12 leaves ordinary in-front reaches
-        # 6-30 cm short; 40 converges them to ~0.1 cm (live, G9).
+        label = skel.describe().label
+        if hasattr(skel, "pose_upper_body"):
+            # Genesis 9: Python solve, one write (no per-iteration Studio rotations).
+            try:
+                res = skel.pose_upper_body(
+                    targets=[{"effector": f"{side}_hand",
+                              "at": [target_x, target_y, target_z]}],
+                    allow_spine=False)
+            except UnsupportedRigError:
+                pass
+            else:
+                hand = next((r for r in res.readback if r.name == f"{side}_hand"), None)
+                return {"success": True, "character": label, "side": side,
+                        "converged": res.reached,
+                        "finalError": round(hand.error, 2) if hand else None,
+                        "iterations": None, "bones": list(res.changed_bones)}
+        # Other rigs: dazpy's in-Studio solver. 40 iterations: the default 12
+        # leaves ordinary in-front reaches 6-30 cm short (live, G9).
         r = skel.hand_to_target((target_x, target_y, target_z),
                                 source_anchor="r_hand" if side == "right" else "l_hand",
                                 max_iterations=40)
-        return {"success": True, "character": skel.describe().label, "side": side,
+        return {"success": True, "character": label, "side": side,
                 "converged": r.converged, "finalError": r.final_error,
                 "iterations": r.iterations, "bones": list(r.chain)}
 

@@ -1532,8 +1532,8 @@ readback, then daz_preview.
 ```text
 Position character's arm to reach toward a world-space point.
 
-Iteratively rotates the arm chain to bring the hand to the point
-(dazpy ``DazSkeleton.hand_to_target``), within the joints' limits.
+Rotates the arm chain to bring the palm to the point, within the joints'
+limits (Genesis 9: dazpy ``pose_upper_body``; other rigs: ``hand_to_target``).
 
 Args:
     character_label: Display label or internal name of the character.

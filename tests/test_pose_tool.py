@@ -99,3 +99,46 @@ def test_posing_guide_lists_every_goal():
     for goal in POSE_GOALS:
         assert goal in text, goal
     assert "targets" in text
+
+
+class ReachSkel:
+    """A skeleton with both solvers; pose_upper_body may refuse the rig."""
+
+    def __init__(self, refuse=False):
+        self.refuse = refuse
+        self.pose_calls = []
+        self.reach_calls = []
+
+    def describe(self):
+        return SimpleNamespace(label="Bob")
+
+    def pose_upper_body(self, **kwargs):
+        self.pose_calls.append(kwargs)
+        if self.refuse:
+            raise UnsupportedRigError("Upper-body posing supports Genesis 9 figures only.")
+        hand = SimpleNamespace(name="left_hand", kind="position", error=0.6, reached=True)
+        return SimpleNamespace(reached=True, readback=[hand],
+                               changed_bones=["l_upperarm", "l_forearm"])
+
+    def hand_to_target(self, point, *, source_anchor, max_iterations):
+        self.reach_calls.append((tuple(point), source_anchor))
+        return SimpleNamespace(converged=True, final_error=0.4, iterations=5,
+                               chain=["lShldrBend", "lForearmBend", "lHand"])
+
+
+async def test_reach_toward_uses_pose_solver_on_g9(use_skel):
+    skel = use_skel(ReachSkel())
+    r = await figure.daz_reach_toward("Bob", "left", 30, 120, 60)
+    assert skel.pose_calls == [{"targets": [{"effector": "left_hand", "at": [30, 120, 60]}],
+                                "allow_spine": False}]
+    assert not skel.reach_calls
+    assert r["success"] is True and r["converged"] is True
+    assert r["finalError"] == 0.6
+    assert r["bones"] == ["l_upperarm", "l_forearm"]
+
+
+async def test_reach_toward_falls_back_on_other_rigs(use_skel):
+    skel = use_skel(ReachSkel(refuse=True))
+    r = await figure.daz_reach_toward("Bob", "left", 30, 120, 60)
+    assert skel.reach_calls == [((30, 120, 60), "l_hand")]
+    assert r["finalError"] == 0.4 and r["bones"] == ["lShldrBend", "lForearmBend", "lHand"]
