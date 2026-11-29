@@ -18,6 +18,14 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
   to wait rather than retry with other tools; the busy error says other tools
   will get the same answer. In a live session a model lost 220 s retrying
   other tools behind one stuck script. (daz-mcp-server-zpb)
+- `daz_preview` (and every tool that waits for a render or job through
+  `daz_wait_for_request`) checks after 0.1 s, doubling up to the old interval,
+  instead of a flat 2-5 s. A 0.3 s viewport preview took 2.3-4.3 s; ten
+  previews in one posing session wasted about 32 s. (daz-mcp-server-hd6)
+- `daz_execute` gotcha 6 and a `daz_studio` guide section: on Genesis figures
+  every bone-rotation `setValue()` costs about 10 ms (corrective morphs), so
+  trial-and-error pose solvers freeze Studio for 20 s to minutes; compute the
+  angles in JS and set each rotation once.
 
 ### Added
 

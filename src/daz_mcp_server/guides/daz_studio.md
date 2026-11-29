@@ -27,6 +27,24 @@ as an image in a second or two (pass `camera` to look through a scene camera).
 tools versus time between calls. Call it with `reset=true` before a task when
 asked to time it, and again after.
 
+### Posing performance: never search for a pose by trial and error
+
+On a Genesis figure, every bone-rotation `setValue()` costs about 10 ms,
+because DAZ Studio re-evaluates the corrective morphs driven by that joint.
+Translations and position reads (`getWSPos()`) cost microseconds. A script
+that nudges rotations in a loop and checks the result (coordinate descent,
+finite-difference IK) makes thousands of rotation changes: one such
+arm-folding solver ran 21-34 s per call, and a variant froze Studio for about
+4 minutes (live, G9, 2026-11-28/29). Studio answers nothing else meanwhile.
+
+Instead:
+
+- Start from a library pose close to the goal, then adjust a few bones.
+- Compute joint angles in plain JavaScript math from bone positions read
+  once (two-bone IK is closed-form), then set each rotation once.
+- If a script must iterate, cap it at a few dozen rotation changes and
+  report how far it got.
+
 Use a unique JSONL report file for each submission. Keep long work file-backed;
 inline scripts do not preserve the script filename or its relative includes.
 Static DazScript reference material lives at `daz://help/{topic}`.

@@ -124,7 +124,11 @@ async def daz_execute(
        ✅ mgr.getMenu() walks DzActionMenu (item.label / item.action)
        ✅ new DzERCFreeze() for headless ERC freeze — do not act.trigger()
 
-    For detailed examples and documentation, use the daz_script_help tool first.
+    6. ❌ NEVER loop setValue() on figure bone rotations (IK/search): each
+       costs ~10 ms (corrective morphs); 1000s freeze Studio for minutes.
+       ✅ Do the math in JS, then set each rotation once.
+
+    Examples: daz_script_help.
 
     Args:
         script: DazScript (JavaScript) source code to execute.

@@ -1018,6 +1018,31 @@ async def test_daz_wait_for_request_timeout_names_the_running_request(mock_daz):
     assert "daz_get_request_result" in str(info.value)
 
 
+async def test_daz_wait_for_request_starts_with_short_polls(mock_daz, monkeypatch):
+    """A fast job (a 0.3 s viewport preview) must not pay the full interval:
+    sleeps start at 0.1 s and double up to poll_interval_seconds (hd6)."""
+    from daz_mcp_server.tools import render  # pylint: disable=import-outside-toplevel
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(render.asyncio, "sleep", fake_sleep)
+    calls = 0
+
+    def status_side_effect(request):
+        nonlocal calls
+        calls += 1
+        return _status_response("render-abc", "running" if calls < 8 else "completed")
+
+    mock_daz.get("/requests/render-abc/status").mock(side_effect=status_side_effect)
+    mock_daz.get("/requests/render-abc/result").mock(
+        return_value=_result_response("render-abc", result={"done": True}))
+    await daz_wait_for_request("render-abc", poll_interval_seconds=2.0)
+    assert sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 2.0])
+
+
 class _FakeContext:
     """Records MCP progress notifications; request-scoped state like FastMCP's."""
 

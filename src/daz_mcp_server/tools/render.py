@@ -831,6 +831,12 @@ async def daz_set_render_quality(preset: str) -> dict[str, Any]:
 # Poll helper (not an MCP tool — for use in Python scripts)
 # ---------------------------------------------------------------------------
 
+# First status check delay in daz_wait_for_request; doubles up to the interval.
+# A viewport preview renders in ~0.3 s, but a flat 2 s interval made every
+# daz_preview cost 2.3-4.3 s (live, G9 scene; daz-mcp-server-hd6).
+_FIRST_POLL_SECONDS = 0.1
+
+
 async def daz_wait_for_request(
     request_id: str,
     poll_interval_seconds: float = 5.0,
@@ -838,13 +844,15 @@ async def daz_wait_for_request(
 ) -> dict[str, Any]:
     """Poll an async request until it completes (or the wait runs out).
 
-    Polls daz_get_request_status() every poll_interval_seconds, reporting each
-    poll as MCP progress, until the request reaches a terminal state, then
-    returns the full result.
+    Polls daz_get_request_status(), reporting each poll as MCP progress, until
+    the request reaches a terminal state, then returns the full result. The
+    first checks come quickly (0.1 s, doubling up to poll_interval_seconds), so
+    a job that takes a fraction of a second, such as a viewport preview, is
+    collected as soon as it ends instead of after a whole interval.
 
     Args:
         request_id: Request ID from an async submission tool.
-        poll_interval_seconds: Seconds between status checks (default 5).
+        poll_interval_seconds: Longest wait between status checks (default 5).
         timeout_seconds: Maximum total wait time (default SYNC_WAIT_SECONDS,
             300 s unless DAZ_MCP_SYNC_WAIT_SECONDS is set).
 
@@ -859,6 +867,7 @@ async def daz_wait_for_request(
     waited = SYNC_WAIT_SECONDS if timeout_seconds is None else timeout_seconds
     deadline = time.monotonic() + waited
     reporter = _ProgressReporter()
+    pause = min(_FIRST_POLL_SECONDS, poll_interval_seconds)
 
     while True:
         status = await daz_get_request_status(request_id)
@@ -875,7 +884,8 @@ async def daz_wait_for_request(
         if time.monotonic() >= deadline:
             raise StillRunningError(request_id, state, waited)
 
-        await asyncio.sleep(poll_interval_seconds)
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, poll_interval_seconds)
 
 
 # ---------------------------------------------------------------------------
