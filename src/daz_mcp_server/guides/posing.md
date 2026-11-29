@@ -45,7 +45,9 @@ Pass `targets` instead of `goal` for anything else. Each entry:
     side.
 - `palm` (hands): `down`, `up`, `forward`, `back`, `in`, `out`, `[x, y, z]`, or
   `toward_target` (the palm faces away from the body toward `at`). Directions
-  are in the figure's frame; `in` and `out` are relative to that hand's side.
+  are in the figure's frame (an array is `[left, up, forward]` for the
+  figure, so it turns with the figure); `in` and `out` are relative to that
+  hand's side.
 - `elbow` (hands): a hint where the elbow points: `out`, `down`, `up` or
   `[x, y, z]`.
 - `fingers` (hands): `grip`, `flat`, `relaxed` or `cupped`.
@@ -65,6 +67,8 @@ neck and head still.
 
 - `reached`: every target is within tolerance (1.5 cm, palm facing 15°),
   measured on the figure after the write (`readback`), not just predicted.
+  Entries marked `hint` (elbow direction, keeping the face where it points)
+  steer the pose but never count toward `reached`.
 - `unreachable` names the targets that weren't; their `error_cm` /
   `error_deg` is the remaining gap. The best attempt within the joint limits
   is still applied, so move the figure or the object closer and call again.
