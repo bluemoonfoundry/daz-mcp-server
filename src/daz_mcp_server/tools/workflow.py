@@ -326,7 +326,7 @@ def daz_guides_resource() -> str:
 
 @mcp.resource("daz://guide/{name}")
 def daz_guide_resource(name: str) -> str:
-    """Read one bundled agent guide: actors, cinema, daz_studio, dazscript, recipe, scene."""
+    """Read one bundled agent guide: actors, cinema, daz_studio, dazscript, posing, recipe, scene."""
     return read_guide(name)
 
 

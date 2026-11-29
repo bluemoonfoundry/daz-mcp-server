@@ -20,6 +20,7 @@ DEFAULT_TOOLS = {
     "daz_inspect_scene",
     "daz_run_script_job",
     "daz_observe_job",
+    "daz_pose_upper_body",
     "daz_preview",
     "daz_recipe_validate",
     "daz_recipe_plan",
@@ -91,7 +92,7 @@ def test_expert_profile_preserves_detailed_surface():
     assert DEFAULT_TOOLS < set(snapshot["tools"])
     assert "daz_set_property" in snapshot["tools"]
     assert "daz_execute" in snapshot["tools"]
-    assert len(snapshot["tools"]) == 171
+    assert len(snapshot["tools"]) == 172
 
 
 async def test_run_script_job_delegates_file_job(monkeypatch):

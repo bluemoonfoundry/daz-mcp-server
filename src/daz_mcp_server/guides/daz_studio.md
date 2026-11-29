@@ -4,7 +4,7 @@ Read this before any DAZ Studio session involving cameras, lighting, posing, or 
 
 ## MCP Surface
 
-Normal sessions use the compact MCP profile. It has eleven tools.
+Normal sessions use the compact MCP profile. It has twelve tools.
 
 To build a scene declaratively, use the five scene recipe tools: describe the
 scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
@@ -23,6 +23,11 @@ For anything a recipe cannot express, the four job tools form one workflow:
 After changing the scene, `daz_preview` shows it: a viewport render returned
 as an image in a second or two (pass `camera` to look through a scene camera).
 
+To pose a Genesis 9 figure's arms, hands, spine and head, use
+`daz_pose_upper_body` (goals such as `fold_arms` or `chin_in_hands`, or
+free-form hand/elbow/head targets; see `daz://guide/posing`). It solves in one
+read and one write and reports whether each target was reached.
+
 `daz_get_performance_stats` reports where a session's time went: time inside
 tools versus time between calls. Call it with `reset=true` before a task when
 asked to time it, and again after.
@@ -39,6 +44,7 @@ arm-folding solver ran 21-34 s per call, and a variant froze Studio for about
 
 Instead:
 
+- For arms, hands, spine and head on Genesis 9, call `daz_pose_upper_body`.
 - Start from a library pose close to the goal, then adjust a few bones.
 - Compute joint angles in plain JavaScript math from bone positions read
   once (two-bone IK is closed-form), then set each rotation once.
@@ -50,7 +56,7 @@ inline scripts do not preserve the script filename or its relative includes.
 Static DazScript reference material lives at `daz://help/{topic}`.
 
 In the `desktop` profile (`DAZ_MCP_PROFILE=desktop`, for clients such as
-Claude Desktop that cannot write files on the DAZ Studio machine) the same eleven
+Claude Desktop that cannot write files on the DAZ Studio machine) the same twelve
 tools are there, plus direct scripting. Use `daz_execute` for a short script
 whose result you want back, `daz_submit_script` to queue a long inline script
 as a job (observe it with `daz_observe_job`), and `daz_write_script` to have

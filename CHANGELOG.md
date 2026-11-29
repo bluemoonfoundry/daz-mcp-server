@@ -5,9 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.18.0 or later, for the new primitives these tools use
-(node references, property search, material, keyframe and pose helpers) and
-2.18.0's dForce fix.
+Requires dazpy 2.19.0 or later, for `pose_upper_body` (and, from 2.18.0, the
+new primitives these tools use: node references, property search, material,
+keyframe and pose helpers, and the dForce fix).
+
+### Added
+
+- `daz_pose_upper_body` (compact and desktop profiles): poses a Genesis 9
+  figure's arms, hands, finger dials, spine, neck and head to a goal
+  (`fold_arms`, `cover_face`, `hand_behind_neck`, `chin_in_hands`,
+  `hand_on_surface`) or free-form hand/elbow/head targets, through dazpy's
+  `DazSkeleton.pose_upper_body`: one read, a Python solve, one write, one undo
+  step. It always applies the best attempt and reports `reached`, the per-target
+  gap and timings. Target syntax and examples are in the new
+  `daz://guide/posing`. Model-written trial-and-error pose solvers cost 21–34 s
+  per run (and one froze Studio ~4 min) because each G9 rotation costs ~10 ms.
+  Raises the context budgets: compact 18,000 → 19,500, desktop 34,000 →
+  35,500. (daz-mcp-server-8hq)
 
 ### Changed
 

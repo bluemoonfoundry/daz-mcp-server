@@ -9,7 +9,8 @@ from __future__ import annotations
 from importlib.resources import files
 
 GUIDE_NAMES: tuple[str, ...] = (
-    "actors", "cinema", "daz_studio", "dazscript", "recipe", "scene", "tool_examples",
+    "actors", "cinema", "daz_studio", "dazscript", "posing", "recipe", "scene",
+    "tool_examples",
 )
 
 

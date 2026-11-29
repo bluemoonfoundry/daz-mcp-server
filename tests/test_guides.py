@@ -12,7 +12,7 @@ PKG = Path(__file__).resolve().parent.parent / "src" / "daz_mcp_server"
 
 
 def test_every_guide_reads():
-    assert GUIDE_NAMES == ("actors", "cinema", "daz_studio", "dazscript", "recipe", "scene",
+    assert GUIDE_NAMES == ("actors", "cinema", "daz_studio", "dazscript", "posing", "recipe", "scene",
                            "tool_examples")
     for name in GUIDE_NAMES:
         assert read_guide(name).lstrip().startswith("#"), name

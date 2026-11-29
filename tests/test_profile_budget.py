@@ -18,9 +18,9 @@ _spec.loader.exec_module(profile_budget)
 
 # Serialized characters (about 4 per token).
 BUDGETS = {
-    "compact": 18_000,
-    "desktop": 34_000,
-    "expert": 262_000,
+    "compact": 19_500,
+    "desktop": 35_500,
+    "expert": 263_000,
 }
 
 

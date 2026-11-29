@@ -126,7 +126,7 @@ async def daz_execute(
 
     6. ❌ NEVER loop setValue() on figure bone rotations (IK/search): each
        costs ~10 ms (corrective morphs); 1000s freeze Studio for minutes.
-       ✅ Do the math in JS, then set each rotation once.
+       ✅ Use daz_pose_upper_body, or do the math in JS and set each once.
 
     Examples: daz_script_help.
 

@@ -109,7 +109,7 @@ matching dazpy; the plugin is installed separately in Daz Studio
 
 | daz-mcp-server | dazpy | Daz Studio plugin |
 |---|---|---|
-| 0.10.0 | >= 2.18.0 | >= 2.12 |
+| 0.10.0 | >= 2.19.0 | >= 2.12 |
 | 0.9.0 | >= 2.15.0 | >= 2.12 |
 | 0.8.0 | >= 2.13.0 | >= 2.12 |
 
@@ -134,19 +134,20 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `45.0` | Request timeout in seconds; keep it above the plugin's main-thread queue timeout (30 s by default) so a busy Studio answers `STUDIO_BUSY` before the client gives up |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 171 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (12 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 172 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous tools (`daz_render`, `daz_render_animation`, `daz_run_dforce_simulation`, `daz_recipe_render`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
 
 The default `compact` profile is the normal model-facing API. It keeps tool
-selection predictable by exposing eleven task tools (four job tools, a quick preview, five scene-recipe tools and session timing):
+selection predictable by exposing twelve task tools (four job tools, a quick preview, upper-body posing, five scene-recipe tools and session timing):
 
 - `daz_inspect_scene` — inspect the scene before acting
 - `daz_observe_job` — poll, collect, or cancel a queued job
 - `daz_run_script_job` — queue a `.dsa`/`.ds` script file on the DAZ Studio machine as an async job
 - `daz_preview` — a fast viewport render of the scene, returned as an image (check framing and poses in a second or two)
 - `daz_fetch_artifact` — fetch an output declared by that job's manifest (render jobs declare their images), downloaded through the DAZ server so it works from another machine; `thumbnail=` for a cheap preview
+- `daz_pose_upper_body` — pose a Genesis 9 figure's arms, hands, fingers, spine and head to a goal (`fold_arms`, `cover_face`, `hand_behind_neck`, `chin_in_hands`, `hand_on_surface`) or free-form targets, in one read and one write; guide: `daz://guide/posing`
 - `daz_get_performance_stats` — where this session's time went: per-tool timings, time inside tools versus between calls, and a call timeline; `reset=true` starts a fresh measurement
 - `daz_recipe_validate`, `daz_recipe_plan`, `daz_recipe_apply`, `daz_recipe_observe`, `daz_recipe_render` — declarative scene recipes: validate → plan → apply → render, with hand-edit conflict handling (`ask` / `recipe_wins` / `scene_wins` / per-path `resolutions`). Schema: `daz://recipe/schema` resource; guide: [`src/daz_mcp_server/guides/recipe.md`](src/daz_mcp_server/guides/recipe.md)
 
@@ -158,7 +159,7 @@ The compact job tools run `.dsa` files that already exist on the DAZ Studio
 machine, which suits clients that can write files there (Claude Code, an IDE
 agent). **Claude Desktop cannot**: a script it writes lives in its own sandbox,
 so the path it passes does not exist on your PC. Use the `desktop` profile
-there (`DAZ_MCP_PROFILE=desktop`). It keeps all eleven compact tools and adds:
+there (`DAZ_MCP_PROFILE=desktop`). It keeps all twelve compact tools and adds:
 
 - `daz_execute` — run inline DazScript and get its result back
 - `daz_submit_script` — queue inline DazScript as a background job (observe it with `daz_observe_job`)
@@ -623,7 +624,7 @@ daz-mcp-server/
 │       ├── spatial.py         # World position, bounding box, distance, layout (7 tools)
 │       ├── transform.py       # Node properties, batch ops, visibility, selection (8 tools)
 │       ├── scene.py           # Load/save, hierarchy, checkpoints, undo (12 tools)
-│       ├── figure.py          # Posing, look-at, IK, interaction, pose library, rigging (10 tools)
+│       ├── figure.py          # Posing, look-at, IK, interaction, pose library, rigging (11 tools)
 │       ├── morph.py           # Morphs, emotions, body language, gaze (7 tools)
 │       ├── camera_light.py    # Cameras, lights, presets, mood/time-of-day (15 tools)
 │       ├── render.py          # Sync/async render, batch, animation export, preview (18 tools)
@@ -647,7 +648,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (171 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (172 tools registered; 12 visible in the default `compact` profile, 26 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

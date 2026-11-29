@@ -5,7 +5,7 @@ pose file save/load via dazpy, and rigging (child bones, skin weights).
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp.exceptions import ToolError
 
@@ -215,6 +215,38 @@ async def daz_reach_toward(
         return {"success": True, "character": skel.describe().label, "side": side,
                 "converged": r.converged, "finalError": r.final_error,
                 "iterations": r.iterations, "bones": list(r.chain)}
+
+    return await run_tool(_run)
+
+
+@mcp.tool(tags={"default"}, annotations=EDIT)
+async def daz_pose_upper_body(
+    figure: str,
+    goal: Literal["fold_arms", "cover_face", "hand_behind_neck", "chin_in_hands",
+                  "hand_on_surface"] | None = None,
+    targets: list[dict[str, Any]] | None = None,
+    side: Literal["left", "right"] | None = None,
+    surface: str | None = None,
+    allow_spine: bool = True,
+) -> dict[str, Any]:
+    """Pose a Genesis 9 figure's arms, hands, fingers, spine and head in one call.
+
+    Use instead of scripting rotations. Pass a goal (side for hand_behind_neck/
+    hand_on_surface; surface = table label for chin_in_hands/hand_on_surface)
+    or free-form targets: see daz://guide/posing. Hips, legs and the figure stay
+    put; one undo step. Always applies the best attempt: check reached and
+    readback, then daz_preview.
+    """
+    if (goal is None) == (targets is None):
+        raise ToolError("Pass exactly one of goal or targets (see daz://guide/posing).")
+
+    def _run() -> dict[str, Any]:
+        skel = get_scene().resolve_node(figure)
+        if not hasattr(skel, "pose_upper_body"):
+            raise ToolError(f"{figure!r} is not a figure.")
+        res = skel.pose_upper_body(goal=goal, targets=targets, side=side,
+                                   surface=surface, allow_spine=allow_spine)
+        return res.to_dict()
 
     return await run_tool(_run)
 
