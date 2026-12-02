@@ -200,6 +200,27 @@ for (var k in SomeObject) {
 return { methods: methods };
 ```
 
+### Hidden polygons (Geometry Editor) — confirmed live (4.24 and 6)
+The hide state lives on the BASE mesh, not on `getCachedGeom()`:
+
+```javascript
+var mesh = node.getObject().getCurrentShape().getGeometry();   // DzFacetMesh
+mesh.isFacetHidden(i); mesh.hasHiddenFacets();
+var g = mesh.findFaceGroup("lThigh");               // or findMaterialGroup("Legs")
+mesh.beginFacetSelectionEdit(); mesh.deselectAllFacets();
+mesh.selectFacets(g, true); mesh.finishFacetSelectionEdit();
+mesh.hideSelectedFacets();                          // hide
+mesh.showFacetsByIndexList(g, false);               // show (true is a no-op)
+mesh.hideAllFacets(); mesh.invertHiddenFacets();    // show everything
+// BROKEN: plain JS index arrays in any *ByIndexList method ("incompatible arguments").
+```
+
+The viewport and exporters read `getCachedGeom()`, which picks the flags up only when the SubD
+cache is rebuilt: toggle the shape's `lodlevel` property and call
+`obj.forceCacheUpdate(node, true)` (`node.update()` and `invalidateFacetGroups()` don't).
+Studio does not save the state in the `.duf`. Found by the BlackByteDE fork; see
+`daz_set_hidden_facets`.
+
 ### Auto-follow morph projection on fitted items — confirmed live (4.24 and 6)
 A fitted `DzFigure` (clothing, hair) gets projected copies of the target's active morphs:
 body shapes and pose-driven JCMs. On rigid head-weighted hair they move parts with the neck

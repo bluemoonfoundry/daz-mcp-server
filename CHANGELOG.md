@@ -61,6 +61,12 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_get_hidden_facets` / `daz_set_hidden_facets`: read, hide or show whole
+  face groups or surfaces of a mesh the Geometry Editor way, rebuilding the
+  cached mesh so the viewport and exporters see it at once (pairs with
+  `daz_export_obj(include_hidden=...)`). Not saved in the `.duf`. Harvested
+  from the BlackByteDE fork (bacb15f): Bug-Katalog #35 ("no hide state for
+  scripts") was a misdiagnosis. (daz-mcp-server-949.7)
 - `daz_set_morph_projection`: report, switch off (removing the morphs
   already projected) or back on the auto-follow morph projection of fitted
   items, for rigid items such as head-weighted hair. `daz_fit_clothing` takes

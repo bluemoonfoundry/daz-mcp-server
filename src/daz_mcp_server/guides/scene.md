@@ -46,6 +46,13 @@ Use these for 5-10x speedup when changing 3+ items:
   static pose; `start_frame`/`end_frame`, `overwrite`, `thumbnail`. Load it with
   `daz_load_file` on a selected figure. (`daz_save_pose` writes JSON for `daz_load_pose`.)
 
+## Hiding Geometry
+- `daz_set_hidden_facets` / `daz_get_hidden_facets`: Hide or show whole face groups or surfaces
+  of a mesh, like the Geometry Editor (e.g. thighs under boots). Not saved in the `.duf`.
+  `daz_export_obj` drops hidden polygons unless `include_hidden=True`.
+- For a hide that is saved with the scene: a Geometry Shell (`daz_create_geometry_shell`,
+  then `daz_set_shell_visibility`).
+
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.
 - `daz_set_material_property`: Set a surface property (color, reflectivity, etc.).
