@@ -20,7 +20,9 @@ _spec.loader.exec_module(profile_budget)
 BUDGETS = {
     "compact": 18_000,
     "desktop": 34_000,
-    "expert": 262_000,
+    # 262,000 before the BlackByteDE fork harvest (daz-mcp-server-949), which adds
+    # expert-only tools; set from its measured size, with a little headroom.
+    "expert": 274_500,
 }
 
 

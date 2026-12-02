@@ -11,6 +11,38 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_save_modifier_asset` saves headless by default through
+  `DzModifierSupportAssetFilter.doSave()`: no dialog, no unlocked desktop, any
+  OS, Studio 4.24 or 6 (the dialog path refused 4.24). It saves into the
+  content directory the node's asset is in unless `base_data_path` says
+  otherwise; new `compress` and `force_unique_ids`. The preflight now refuses
+  a node that isn't from a saved `.dsf` asset before anything opens. The
+  dialog path stays as `use_ui_automation=True`. Harvested from the
+  BlackByteDE fork (8be53bb), which found the `NodeNames` layout.
+  (daz-mcp-server-949.4)
+- `daz_save_wearable_preset` saves headless by default through
+  `DzWearablesAssetFilter.doSave()`: no dialogs, any OS, Studio 4.24 or 6 (the
+  dialog path refused 4.24). New `items=[...]` saves only those items,
+  `smart_parent` sets Smart Parent, and `thumbnail` (default on) writes the
+  Content Library icons with `daz_render_asset_thumbnail`. `overwrite`,
+  `include_pose` / `pose_selection`, `include_simulation_data` and `compress`
+  work on both paths; pose goes in as per-bone `NodeNames` entries (found live:
+  `PoseTarget` alone saves no pose). The dialog path stays as
+  `use_ui_automation=True`. Harvested from the BlackByteDE fork (8be53bb),
+  which found the `NodeNames` layout behind errCode 98. (daz-mcp-server-949.3)
+- `daz_load_morph_pro` defaults to `load_mode="Auto"`: it probes which of
+  `SingleSkinFigure`, `EntireFigure` and `PrimaryNode` Morph Loader Pro accepts
+  for the node and loads with that one, returning it as `loadMode`. The old
+  `EntireFigure` default failed on Genesis 3/8/9 and on props. Harvested from
+  the BlackByteDE fork (bacb15f). (daz-mcp-server-949.1)
+- `daz_search_morphs` defaults to `include_zero=True`, so a search finds a morph
+  that exists but is set to 0; `daz_list_morphs` keeps `False`. Fork Bug 42.
+  (daz-mcp-server-949.1)
+- `daz_export_obj` takes `include_hidden`: True clears the exporter's
+  `IgnoreInvisible`, which otherwise drops faces hidden in the Geometry Editor
+  (live: 483 hidden base faces on Genesis 8 Female cost 1,932 faces at SubD 1).
+  Fork Bug 39. (daz-mcp-server-949.1)
+
 - `DAZ_TIMEOUT` now defaults to 45 s, above the plugin's 30 s main-thread queue
   timeout, so a call stuck behind a running script gets the plugin's
   `STUDIO_BUSY` answer instead of a bare timeout. The timeout error now says
@@ -28,6 +60,45 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
   angles in JS and set each rotation once.
 
 ### Added
+
+- `daz_load_file(dismiss_missing_files=True)`: opt-in, Windows-only. Skips
+  the files Studio can't find by dismissing its Missing Files prompts, which
+  otherwise block the call, and returns `dialogs_dismissed` and
+  `missing_files` (read from Studio's log). Works on Studio 4.24, whose Qt 4
+  prompts expose no widgets (a posted Enter accepts the summary), and on
+  Studio 6, where the per-file prompt gets Skip, never Enter. Material
+  presets with missing maps are still refused up front. From the BlackByteDE
+  fork (bacb15f), where it was on by default. (daz-mcp-server-949.10)
+- `daz_get_rigidity_weights` / `daz_set_rigidity_weights`: read and write the
+  rigidity weight map (Node Weight Map Brush "Rigid") per vertex, sparse or
+  dense, or per face/material group, creating the map if missing. Harvested
+  from the BlackByteDE fork (dcd32ca). (daz-mcp-server-949.8)
+- `daz_get_hidden_facets` / `daz_set_hidden_facets`: read, hide or show whole
+  face groups or surfaces of a mesh the Geometry Editor way, rebuilding the
+  cached mesh so the viewport and exporters see it at once (pairs with
+  `daz_export_obj(include_hidden=...)`). Not saved in the `.duf`. Harvested
+  from the BlackByteDE fork (bacb15f): Bug-Katalog #35 ("no hide state for
+  scripts") was a misdiagnosis. (daz-mcp-server-949.7)
+- `daz_set_morph_projection`: report, switch off (removing the morphs
+  already projected) or back on the auto-follow morph projection of fitted
+  items, for rigid items such as head-weighted hair. `daz_fit_clothing` takes
+  `morph_projection=False` to switch it off before fitting, and then removes
+  morphs left over from an earlier fit. Harvested from the BlackByteDE fork
+  (4a1604e); its check never matched on Studio 4.24 (property wrappers are
+  not `===`) and now compares owners by elementID. (daz-mcp-server-949.6)
+- `daz_save_pose_preset`: save a figure's pose as a Content Library Pose
+  Preset, headless through `DzPoseAssetFilter.doSave()`. By default the
+  scene's animated range; `current_frame_only`, `start_frame` / `end_frame`,
+  `include_morphs`, `bypass_filter`, `overwrite`, `compress` and `thumbnail`.
+  Reports the channels written. Harvested from the BlackByteDE fork
+  (46ea3c7), with an overwrite guard added. (daz-mcp-server-949.5)
+- `daz_render_asset_thumbnail` writes the Content Library thumbnails for an
+  asset `.duf` (`<name>.duf.png` 91 px and `<name>.tip.png` 256 px, transparent
+  background) with a Viewport-engine render from a temporary camera, then
+  restores visibility, render settings, viewport camera and selection. No asset
+  save writes them. Harvested from the BlackByteDE fork (8be53bb); its node
+  comparison hid the subject on Studio 4.24 (script wrappers of one node are
+  not `===` there), so the script compares elementIDs. (daz-mcp-server-949.2)
 
 - `daz_get_performance_stats` is now in the compact profile and reports where a
   session's time went: a `session` block with `span_s`, `tool_busy_s`,
@@ -389,6 +460,16 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
   tools).
 
 ### Fixed
+
+- `daz_apply_material_preset` refused stock presets that load fine: the
+  missing-maps preflight did not decode DSON's percent-encoded paths (`%20`)
+  and treated `image_library` ids (`"X.jpg"`) as file paths. Fork Bug 23.
+  (daz-mcp-server-949.1)
+- `daz_run_transfer_utility` reported an error after a successful transfer:
+  Studio rebuilds the target as a new `DzFigure` with a new elementID and stays
+  busy for a moment, so reading the target back failed. It now looks the nodes
+  up again by label once Studio answers, and returns `target_class` and
+  `follow_target`. Fork Bug 43. (daz-mcp-server-949.1)
 
 - `daz_create_geometry_shell` and `daz_create_strand_hair` (with
   `auto_confirm`) failed on DAZ Studio 4 and left Studio's modal "Create

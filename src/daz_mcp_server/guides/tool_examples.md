@@ -886,6 +886,11 @@ daz_save_wearable_preset(
     "Genesis 8 Female",
     "C:/Users/me/Documents/DAZ 3D/Studio/My Library/Presets/Wearables/My Hair.duf",
 )
+# Just the shoes, with the heel pose they need, replacing an earlier save
+daz_save_wearable_preset(
+    "Genesis 9", "D:/Library/Presets/Wearables/Heels.duf",
+    items=["Stiletto Heels"], include_pose=True, overwrite=True,
+)
 ```
 
 ## figure

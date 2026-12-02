@@ -23,12 +23,19 @@ its exact arguments and values.
 - `daz_interactive_pose`: Two-character poses: `face-each-other`, `hug`, `shoulder-arm`, `handshake`.
 - `daz_reset_pose`: Clear all pose values to default.
 - `daz_save_pose` / `daz_load_pose`: Save/restore figure poses to/from file.
+- `daz_save_pose_preset`: Save the pose (or an animated range) as a Content Library Pose Preset.
 
 ## Wardrobe & dForce
 - `daz_list_fitted_items`: See what clothing/hair is fitted to a figure.
 - `daz_fit_clothing` / `daz_unfit_item`: Attach or detach clothing.
+- `daz_set_morph_projection`: Switch off (or report, or back on) the figure's morphs and JCMs
+  projected onto a fitted item; for rigid items such as head-weighted hair. Treat every part
+  that moves as one unit alike. `daz_fit_clothing(morph_projection=False)` does it while fitting.
 - `daz_run_dforce_simulation`: Run cloth physics simulation.
 - `daz_bake_simulation`: Bake sim results; `daz_set_dforce_property` to tune parameters.
+- `daz_set_rigidity_weights` / `daz_get_rigidity_weights`: The "Rigid" weight map that keeps
+  parts (buttons, buckles) from stretching under morphs and fitting; per vertex or per
+  face/material group. Saved with the geometry. Not dForce pinning.
 - `daz_get_figure_info`, `daz_set_subdivision`: Diagnostics and mesh LOD.
 - `daz_export_fbx`, `daz_export_obj`: Export figure/scene to interchange formats.
 

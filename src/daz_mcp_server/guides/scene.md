@@ -22,24 +22,39 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_list_categories`, `daz_browse_category`: Navigating `.duf` files.
 - `daz_search_content`: Keyword search across the library.
 - `daz_load_file`, `daz_load_product`: Load by path or product name.
+  `daz_load_file(dismiss_missing_files=True)` skips textures/assets Studio can't find instead
+  of blocking on its Missing Files prompt (Windows, Studio on this machine) and lists them.
+  Material presets with missing maps are refused by `daz_apply_material_preset` instead.
 - `daz_check_compatibility`: Verify an asset works with a given figure.
 - `daz_save_prop_asset`: Save a node as a reusable Prop/Figure Support Asset (`.duf` +
   geometry) into a configured content directory — headless equivalent of
   File > Save As > Support Asset > Prop Asset. `output_path` must resolve inside a
   configured content directory (see daz://guide/dazscript's "Content-Library asset export"
   section for the BaseDataPath/errCode 98 gotcha).
-- `daz_save_wearable_preset`: Save a figure plus everything fit/parented to it as a
-  Wearable(s) Preset — headless-*ish* equivalent of File > Save As > Wearable(s) Preset,
-  driven via Windows UI Automation since the script API reproducibly fails (Windows-only,
-  requires `pywinauto`; see daz://guide/dazscript's "Wearable Preset" section). For repeated
-  re-saves pass `overwrite=True`; `include_pose=True` (with the default
-  `pose_selection="modified"`) keeps only the pose values that differ from default, such as
-  a heel pose that belongs with shoes.
+- `daz_render_asset_thumbnail`: Render the Content Library thumbnails (`.duf.png`, `.tip.png`)
+  for a saved asset; no asset save writes them. Fast Viewport render; the scene is restored.
+- `daz_save_wearable_preset`: Save items fitted to a figure as a Wearable(s) Preset, headless
+  (any OS, Studio 4.24 or 6) — File > Save As > Wearable(s) Preset. `items=[...]` picks the
+  items (default: all fitted); `overwrite=True` for re-saves; `include_pose=True` (with the
+  default `pose_selection="modified"`) keeps only the pose values that differ from default, such
+  as a heel pose that belongs with shoes. Writes the thumbnails too. `use_ui_automation=True`
+  drives Studio 6's dialogs instead.
 - `daz_save_modifier_asset`: Save named morphs of a node (e.g. one made with
   `daz_load_morph_pro` on clothing) as Modifier Assets (`Morphs/<vendor>/<product>/*.dsf`)
-  so they load with the item everywhere. Drives the Modifier Asset(s) dialog with UI
-  Automation *and keyboard*: Windows-only, unlocked desktop, Studio comes to the
-  foreground briefly. The node must be backed by a saved asset (`daz_save_prop_asset`).
+  so they load with the item everywhere. Headless (any OS, Studio 4.24 or 6); the node must be
+  backed by a saved asset (`daz_save_prop_asset`). `use_ui_automation=True` drives Studio 6's
+  dialog instead.
+- `daz_save_pose_preset`: Save a figure's pose as a Pose Preset (`.duf`), headless — File >
+  Save As > Pose Preset. Default: the scene's animated range; `current_frame_only=True` for a
+  static pose; `start_frame`/`end_frame`, `overwrite`, `thumbnail`. Load it with
+  `daz_load_file` on a selected figure. (`daz_save_pose` writes JSON for `daz_load_pose`.)
+
+## Hiding Geometry
+- `daz_set_hidden_facets` / `daz_get_hidden_facets`: Hide or show whole face groups or surfaces
+  of a mesh, like the Geometry Editor (e.g. thighs under boots). Not saved in the `.duf`.
+  `daz_export_obj` drops hidden polygons unless `include_hidden=True`.
+- For a hide that is saved with the scene: a Geometry Shell (`daz_create_geometry_shell`,
+  then `daz_set_shell_visibility`).
 
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.

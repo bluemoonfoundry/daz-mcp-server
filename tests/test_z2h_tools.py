@@ -33,6 +33,21 @@ class FakeNode:
                                "Smile" if "control_property_name" in options else None, "")
 
 
+class FakeProbeClient:
+    """Answers the load-mode probe with a fixed mode ("" = none accepted)."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.calls = []
+
+    def execute(self, script, args):
+        self.calls.append(args)
+
+        class R:
+            value = self.mode
+        return R()
+
+
 class FakeScene:
     def __init__(self):
         self.nodes = {"Genesis 9": FakeNode("Genesis 9"), "Ctl": FakeNode("Ctl")}
@@ -58,6 +73,9 @@ def scene(monkeypatch):
     s = FakeScene()
     for mod in (content, hair, morph):
         monkeypatch.setattr(mod, "get_scene", lambda: s)
+    probe = FakeProbeClient("SingleSkinFigure")
+    monkeypatch.setattr(morph, "get_daz_client", lambda: probe)
+    s.probe = probe
     return s
 
 
@@ -111,6 +129,21 @@ async def test_load_morph_pro_options_and_control_gating(scene):
         await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj", create_control_property=True)
 
 
+async def test_load_morph_pro_auto_load_mode(scene):
+    r = await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj")
+    _, _, _, opts = scene.nodes["Genesis 9"].calls[0]
+    assert opts["load_mode"] == "SingleSkinFigure" and r["loadMode"] == "SingleSkinFigure"
+    assert [m[0] for m in scene.probe.calls[0]["modes"]] == [
+        "SingleSkinFigure", "EntireFigure", "PrimaryNode"]
+    # An explicit mode skips the probe.
+    await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj", load_mode="PrimaryNode")
+    assert len(scene.probe.calls) == 1
+    assert scene.nodes["Genesis 9"].calls[1][3]["load_mode"] == "PrimaryNode"
+    scene.probe.mode = ""
+    with pytest.raises(ToolError, match="pass load_mode explicitly"):
+        await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj")
+
+
 async def test_list_strand_hair_nodes(scene):
     r = await hair.daz_list_strand_hair_nodes()
     assert r["count"] == 1 and r["nodes"][0]["target"] == "Genesis 9"
@@ -138,3 +171,20 @@ async def test_create_strand_hair_auto_confirm(monkeypatch):
     calls.clear()
     r = await hair.daz_create_strand_hair("Genesis 9")
     assert [c[0] for c in calls] == ["submit"] and r["request_id"] == "script-1"
+
+
+async def test_render_asset_thumbnail_outputs(monkeypatch):
+    calls = []
+
+    async def run(script_id, args):
+        calls.append((script_id, args))
+        return {"success": True, "files": args["outputs"]}
+
+    monkeypatch.setattr(content, "_execute_by_id", run)
+    await content.daz_render_asset_thumbnail(["Hat"], r"D:\Lib\Props\Hat.duf")
+    script_id, args = calls[0]
+    assert script_id == "vangard-render-asset-thumbnail" and args["nodeLabels"] == ["Hat"]
+    assert args["outputs"] == [{"path": "D:/Lib/Props/Hat.duf.png", "size": 91},
+                               {"path": "D:/Lib/Props/Hat.tip.png", "size": 256}]
+    with pytest.raises(ToolError, match="at least one node"):
+        await content.daz_render_asset_thumbnail([], "D:/Lib/Props/Hat.duf")

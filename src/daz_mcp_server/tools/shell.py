@@ -2,10 +2,10 @@
 
 A Geometry Shell is a copy of a node's surface pushed out by an offset, with
 its own materials: used for tattoos, makeup and wet or dirt layers. Shells
-also carry the only scriptable per-face-group visibility in DAZ Studio: one
-``facet_group_<name>_vis`` property per face group. A plain mesh hidden in
-the Geometry Editor exposes no hide state to scripts at all, so hiding parts
-of an item from a script means putting a shell over it and toggling those.
+carry per-face-group visibility as properties (``facet_group_<name>_vis``),
+saved in the .duf. Hiding polygons of a plain mesh the Geometry Editor way is
+scriptable too (daz_get_hidden_facets / daz_set_hidden_facets, harvested from
+the BlackByteDE fork), but Studio does not save that state.
 
 Registered scripts throughout: dazpy has no geometry-shell API, and creating
 a shell needs Studio's ``DzNewGeometryShellAction``, whose confirmation
@@ -108,3 +108,60 @@ async def daz_set_shell_visibility(
         "shellLabel": shell_label,
         "groupVisibility": group_visibility,
     })
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_get_hidden_facets(node_label: str, only_hidden: bool = True) -> dict[str, Any]:
+    """Report which polygons of a mesh are hidden (Geometry Editor hide state).
+
+    Sums the hidden flags of the node's base mesh per face group and per
+    material group (surface). daz_export_obj drops hidden polygons unless
+    ``include_hidden=True``. Studio does not save this state in the .duf: after
+    a reload it reads 0 (a Geometry Shell's visibility is saved).
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of a figure or prop.
+        only_hidden: List only groups with hidden polygons (default); False
+            lists every group, e.g. to find group names.
+
+    Returns:
+        ``node``, ``total_facets``, ``hidden_facets``, ``face_groups`` and
+        ``material_groups`` (each ``[{name, facets, hidden}]``).
+    """
+    return await _execute_by_id("vangard-get-hidden-facets", {
+        "nodeLabel": node_label, "onlyHidden": only_hidden})
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_set_hidden_facets(
+    node_label: str,
+    face_groups: list[str] | None = None,
+    material_groups: list[str] | None = None,
+    hidden: bool = True,
+    unhide_all: bool = False,
+) -> dict[str, Any]:
+    """Hide or show whole face groups or surfaces of a mesh, like the Geometry Editor.
+
+    Then rebuilds the cached mesh so the viewport, renders and exporters see
+    the change at once. Not saved in the .duf; for a hide that persists use a
+    Geometry Shell (daz_create_geometry_shell + daz_set_shell_visibility).
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of a figure or prop.
+        face_groups: Face group names, e.g. ``["lThigh", "rThigh"]``
+            (daz_get_hidden_facets(only_hidden=False) lists them).
+        material_groups: Material group (surface) names.
+        hidden: True (default) hides the groups, False shows them.
+        unhide_all: First show every polygon; with groups, hides exactly those.
+
+    Returns:
+        ``node``, ``hidden``, ``applied`` (``[{group, kind, facets}]``),
+        ``errors`` (unknown groups, skipped), ``hidden_facets``,
+        ``total_facets``, ``cache_refreshed``.
+    """
+    if not face_groups and not material_groups and not unhide_all:
+        raise ToolError("Pass face_groups and/or material_groups, or unhide_all=True.")
+    return await _execute_by_id("vangard-set-hidden-facets", {
+        "nodeLabel": node_label, "faceGroups": face_groups or [],
+        "materialGroups": material_groups or [], "hidden": hidden,
+        "unhideAll": unhide_all})

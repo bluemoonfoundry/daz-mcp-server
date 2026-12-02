@@ -1,9 +1,8 @@
-"""Windows UI Automation helpers for driving native DAZ Studio dialogs that
-have no working headless scripting equivalent (Bug-Katalog #22 Teil 2:
-``DzWearablesAssetFilter.doSave()`` fails with an unexplained generic error
-under every configuration tried; the real "File > Save As > Wearable(s)
-Preset" GUI action + its two native dialogs work reliably, so this module
-drives *those* instead of the broken script API).
+"""Windows UI Automation helpers for DAZ Studio dialogs: confirmations with
+no scripted way around them (Create New Geometry Shell / Strand Hair, Missing
+Files prompts during a load) and the dialog fallbacks of the asset saves
+(``use_ui_automation=True``; the headless ``doSave()`` paths are the default
+since the BlackByteDE fork found their settings layout).
 
 Windows-only (``pywinauto``/``pywin32``). Requires the DAZ Studio process to
 be running on the same machine as this MCP server process — there is no
@@ -16,9 +15,12 @@ investigation, including approaches that looked reasonable but did not work.
 """
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Callable
+from typing import Any
 
 from fastmcp.exceptions import ToolError
 
@@ -683,3 +685,120 @@ def drive_modifier_asset_save(
     _invoke_qt_button(hwnd, _MODIFIER_ACCEPT_BTN)
     _wait_until_closed(hwnd, dialog_timeout)
     return {"baseDataPath": used_dir, "ticked": ticked}
+
+
+# Missing-texture prompts raised by ContentMgr.openFile() (Bug-Katalog #6).
+# Harvested from the BlackByteDE fork (bacb15f), which found on Studio 6:
+#   1. "Missing Files" (App.MissingAssetsDialog, summary)          -> OK
+#   2. "Missing File" (one per file, "Could not find file: <path>",
+#      Locate... / Skip / Stop Asking)                            -> Skip
+#   3. "Missing Files" again                                       -> OK
+# Studio 4.24 (verified live) shows only the two summaries, with no widget
+# exposed to UI Automation; a posted Enter accepts them. Left open, the load
+# blocks the script server, and the fork saw Studio crash.
+_MISSING_FILES_TITLE = "Missing Files"
+_MISSING_FILE_TITLE = "Missing File"
+_MISSING_FILES_ACCEPT_BTN = "App.MissingAssetsDialog.BasicDlgButtonGrpBox.BasicDlgAcceptDialogBtn"
+
+
+def _studio_windows(pid: int, titles: tuple[str, ...]) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+
+    def cb(hwnd: int, _) -> bool:
+        try:
+            _, wpid = win32process.GetWindowThreadProcessId(hwnd)
+        except Exception:  # noqa: BLE001  # pylint: disable=broad-except  # pragma: no cover
+            return True
+        if wpid == pid and win32gui.IsWindowVisible(hwnd):
+            title = win32gui.GetWindowText(hwnd)
+            if title in titles:
+                found.append((hwnd, title))
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return found
+
+
+def _dismiss_missing_file_prompt(hwnd: int, title: str) -> None:
+    """Skip a per-file prompt or accept a summary, on Qt 6 or DS4's Qt 4."""
+    buttons = []
+    try:
+        win = Application(backend="uia").connect(handle=hwnd).window(handle=hwnd)
+        buttons = win.descendants(control_type="Button")
+    except Exception:  # noqa: BLE001, S110  # pylint: disable=broad-except  # Qt 4: none
+        pass
+    by_name = {(b.element_info.name or "").strip().lower(): b for b in buttons}
+    by_id = {b.element_info.automation_id: b for b in buttons}
+    if title == _MISSING_FILE_TITLE:
+        if "skip" in by_name:
+            by_name["skip"].invoke()
+        else:
+            # Never Enter here: the default button may be "Locate...".
+            _close_dialog(hwnd)
+    elif _MISSING_FILES_ACCEPT_BTN in by_id:
+        by_id[_MISSING_FILES_ACCEPT_BTN].invoke()
+    else:
+        _post_enter(hwnd)
+
+
+def drive_missing_files_dialogs(done: Callable[[], bool], timeout: float = 300.0,
+                                poll_interval: float = 0.15) -> int:
+    """Dismiss Missing Files / Missing File prompts until ``done()``; return the count.
+
+    Runs in a worker thread next to the load. Missing files are skipped,
+    never located; any other window (the load's Progress box) is left alone.
+    """
+    pid = find_daz_studio_pid()
+    deadline = time.monotonic() + timeout
+    dismissed = 0
+    while not done() and time.monotonic() < deadline:
+        for hwnd, title in _studio_windows(pid, (_MISSING_FILES_TITLE, _MISSING_FILE_TITLE)):
+            try:
+                _dismiss_missing_file_prompt(hwnd, title)
+                _wait_until_closed(hwnd, 5.0, poll_interval=0.05)
+                dismissed += 1
+            except Exception:  # noqa: BLE001, S112  # pylint: disable=broad-except
+                continue  # the window closed meanwhile; the next poll sees what is left
+        time.sleep(poll_interval)
+    return dismissed
+
+
+def missing_paths_logged_since(log_file: str, offset: int) -> list[str]:
+    """Paths Studio logged as "Could not resolve: <path>" after ``offset``.
+
+    Only lines between "Begin asset load" and "Finished asset load" count:
+    Studio repeats the warnings shortly after a load finishes (seen live on
+    4.24), and those would otherwise land in the next call's window.
+    """
+    try:
+        with open(log_file, "rb") as fh:
+            fh.seek(offset)
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    out: list[str] = []
+    loading = False
+    for line in text.splitlines():
+        if "Begin asset load" in line:
+            loading = True
+        elif "Finished asset load" in line:
+            loading = False
+        _, sep, path = line.partition("Could not resolve: ")
+        if loading and sep and path.strip() and path.strip() not in out:
+            out.append(path.strip())
+    return out
+
+
+async def run_with_missing_files_driver(work: Awaitable[Any], timeout: float = 300.0
+                                        ) -> tuple[Any, int]:
+    """Await ``work`` while a worker thread dismisses Missing Files prompts."""
+    _require_pywinauto()
+    find_daz_studio_pid()  # fail before loading when Studio isn't on this machine
+    finished = threading.Event()
+    driver = asyncio.create_task(
+        asyncio.to_thread(drive_missing_files_dialogs, finished.is_set, timeout))
+    try:
+        result = await work
+    finally:
+        finished.set()
+    return result, await driver

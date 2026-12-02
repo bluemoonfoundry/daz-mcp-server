@@ -6,14 +6,16 @@ in-memory scene state checkpoints.
 from __future__ import annotations
 
 import datetime as _dt
+import os
 from typing import Any
 
 from dazpy import DazSceneState
 from fastmcp.exceptions import ToolError
 
+from .. import _ui_automation
 from .._annotations import CREATE, DESTRUCTIVE, READ_ONLY
 from .._mcp import mcp, _execute, _execute_by_id
-from .._client import get_scene, run_dazpy
+from .._client import get_daz_client, get_scene, run_dazpy
 from .._errors import handle_dazpy_error, run_tool
 
 # ---------------------------------------------------------------------------
@@ -61,6 +63,7 @@ async def daz_scene_info() -> dict[str, Any]:
 async def daz_load_file(
     file_path: str,
     merge: bool = True,
+    dismiss_missing_files: bool = False,
 ) -> dict[str, Any]:
     """Load a DAZ Studio file into the current scene.
 
@@ -71,10 +74,15 @@ async def daz_load_file(
                If False, replace the current scene entirely.
                Ignored for ``.obj`` — OBJ import always merges via the silent
                importer at scale 1 (1 unit = 1 cm).
+        dismiss_missing_files: Skip the files Studio can't find (textures,
+               assets) by dismissing its Missing Files prompts, which otherwise
+               block the call. Windows only, DAZ Studio on this machine.
 
     Returns:
       - success: true on success
       - file: the path that was loaded
+      - with dismiss_missing_files: dialogs_dismissed and missing_files (the
+        paths Studio logged as unresolved)
 
     Do not pass ``.bvh`` files. The native BVH importer always opens a modal
     Studio dialog (Bug 11); this call blocks until a human clicks it, and
@@ -96,13 +104,21 @@ async def daz_load_file(
             "vangard-import-obj",
             {"filePath": file_path, "scaleFactor": 1.0},
         )
-    if merge:
-        await run_tool(lambda: get_scene().load(file_path))
-    else:
-        # Clear-then-merge: never DzScene.OpenNew, whose "save changes?"
-        # prompt would block the script server.
-        await run_tool(lambda: get_scene().load(file_path, replace=True))
-    return {"success": True, "file": file_path}
+    # Clear-then-merge for merge=False: never DzScene.OpenNew, whose "save
+    # changes?" prompt would block the script server.
+    load = run_tool(lambda: get_scene().load(file_path) if merge
+                    else get_scene().load(file_path, replace=True))
+    if not dismiss_missing_files:
+        await load
+        return {"success": True, "file": file_path}
+    log_file = str(await run_tool(lambda: get_daz_client().execute("App.getLogFilename()").value))
+    offset = os.path.getsize(log_file) if os.path.isfile(log_file) else 0
+    try:
+        _, dismissed = await _ui_automation.run_with_missing_files_driver(load)
+    finally:
+        load.close()  # no-op once awaited; avoids "never awaited" if the driver failed first
+    return {"success": True, "file": file_path, "dialogs_dismissed": dismissed,
+            "missing_files": _ui_automation.missing_paths_logged_since(log_file, offset)}
 
 
 @mcp.tool(annotations=DESTRUCTIVE)

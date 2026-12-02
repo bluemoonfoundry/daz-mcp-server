@@ -177,8 +177,11 @@ async def test_list_and_search_morphs(scene):
     assert r == {"morphs": [{"name": "PHMSmile", "label": "Smile", "value": 0.5,
                              "path": "Morphs/Face"}],
                  "count": 1, "nodeLabel": "Genesis 9"}
-    r = await morph.daz_search_morphs("Genesis 9", "frown", include_zero=True)
+    # Search includes zero-value morphs by default (fork Bug 42): PHMFrown is at 0.
+    r = await morph.daz_search_morphs("Genesis 9", "frown")
     assert [m["name"] for m in r["morphs"]] == ["PHMFrown"] and r["pattern"] == "frown"
+    r = await morph.daz_search_morphs("Genesis 9", "frown", include_zero=False)
+    assert r["morphs"] == []
 
 
 async def test_list_morphs_missing_node(scene):

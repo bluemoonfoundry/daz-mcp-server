@@ -1,13 +1,16 @@
 """Wardrobe tools: fitting, unfitting, and inspecting clothing/hair items."""
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
-from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError
+from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError, StudioBusyError
 from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
-from .._mcp import mcp
+from .._mcp import _execute_by_id, mcp
 from .._client import get_scene
 from .._errors import run_tool
 from .render import daz_wait_for_request
@@ -62,7 +65,7 @@ async def _dforce_tool(fn: Any) -> dict[str, Any]:
 
 async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                   include_morphs: bool, apply_current_pose: bool,
-                  scale_factor: float) -> dict[str, Any]:
+                  scale_factor: float, include_hidden: bool = False) -> dict[str, Any]:
     """FBX/OBJ export of the named nodes (or the whole scene) via dazpy."""
     if not output_path:
         raise ToolError("output_path is required")
@@ -86,9 +89,14 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                    "IncludeMorphs": include_morphs, "Pose": apply_current_pose,
                    "IncludeAnimations": apply_current_pose,
                    "SelectedRootsOnly": bool(node_labels)}
-        export = scene.export_fbx if kind == "fbx" else scene.export_obj
         try:
-            export(output_path, selected_only=bool(node_labels), options=options)
+            if kind == "fbx":
+                scene.export_fbx(output_path, selected_only=bool(node_labels), options=options)
+            else:
+                # IgnoreInvisible drives both skipping hidden nodes and
+                # removeHiddenFacets() on every mesh (fork Bug 39).
+                scene.export_obj(output_path, selected_only=bool(node_labels),
+                                 ignore_invisible=not include_hidden, options=options)
         except DazError as e:
             raise ToolError(str(e)) from e
         return {"success": True, "format": "Filmbox" if kind == "fbx" else "Wavefront Object",
@@ -98,6 +106,35 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                 "apply_current_pose": apply_current_pose, "scale_factor": scale_factor}
 
     return await run_tool(_run)
+
+
+_T = TypeVar("_T")
+
+
+async def _when_studio_answers_async(
+    fn: Callable[[], Awaitable[_T]], timeout: float = 15.0,
+) -> _T:
+    """Await ``fn()``, retrying while Studio reports busy (deferred work after a fit)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return await fn()
+        except ToolError as exc:
+            if "busy" not in str(exc).lower() or time.monotonic() > deadline:
+                raise
+        await asyncio.sleep(0.5)
+
+
+def _when_studio_answers(fn: Callable[[], _T], timeout: float = 15.0) -> _T:
+    """Call *fn*, retrying while Studio reports its main thread busy."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return fn()
+        except StudioBusyError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -130,7 +167,9 @@ async def daz_list_fitted_items(figure_label: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=CREATE)
-async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, Any]:
+async def daz_fit_clothing(
+    clothing_label: str, figure_label: str, morph_projection: bool = True,
+) -> dict[str, Any]:
     """Fit a clothing or prop item to a base figure.
 
     For figure-based conforming clothing (items that are themselves a DzFigure),
@@ -143,6 +182,9 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
     Args:
         clothing_label: Display label of the clothing/prop node to fit.
         figure_label: Display label of the target base figure.
+        morph_projection: False switches off auto-follow morph projection on
+            the item before fitting (see daz_set_morph_projection), for rigid
+            items such as head-weighted hair.
 
     Returns:
         Dict with keys:
@@ -151,7 +193,21 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
         - figure: confirmed figure label
         - method: which API was used (``setFollowTarget``, ``followSkeleton``,
           or ``addNodeChild`` for the parenting fallback)
+        - morph_projection: with morph_projection=False, the item's
+          daz_set_morph_projection entry (``error`` for a prop)
     """
+    async def _projection_off() -> dict[str, Any] | None:
+        res = await _execute_by_id("vangard-morph-projection", {
+            "nodeLabels": [clothing_label], "enabled": False,
+            "removeExisting": True, "allowUnfitted": True})
+        return (res.get("results") or [None])[0]
+
+    projection = None
+    if not morph_projection:
+        # Before setFollowTarget(): the projection it queues runs deferred and
+        # ignores a switch set later in the same call.
+        projection = await _projection_off()
+
     def _run() -> dict[str, Any]:
         scene = get_scene()
         clothing = scene.resolve_node(clothing_label)
@@ -160,7 +216,59 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
         return {"success": True, "clothing": clothing.describe().label,
                 "figure": figure.describe().label, "method": method}
 
-    return await run_tool(_run)
+    result = await run_tool(_run)
+    if projection is not None and "error" not in projection:
+        # Again with the target set: morphs projected by an earlier fit stay on
+        # an unfitted item and can only be recognised against the target
+        # (found live).
+        try:
+            after = await _when_studio_answers_async(_projection_off)
+            if after is not None:
+                after["removed_morphs"] = projection["removed_morphs"] + after["removed_morphs"]
+                projection = after
+        except ToolError as exc:
+            projection["error"] = f"leftover projected morphs not checked: {exc}"
+    if projection is not None:
+        result["morph_projection"] = projection
+    return result
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_set_morph_projection(
+    node_labels: list[str],
+    enabled: bool | None = False,
+    remove_existing: bool = True,
+) -> dict[str, Any]:
+    """Report or switch auto-follow morph projection on fitted items.
+
+    A fitted item that is itself a figure (clothing, hair) gets projected
+    copies of the figure's morphs: body shapes and pose-driven JCMs. On rigid
+    items such as head-weighted hair that bends parts with the neck pose and
+    makes long hair grow with body morphs. Switching it off sets
+    ``DzFollowingProjectionOptions.disableMorphProjection``, saved with the
+    item. Only projections are touched (scene-only morphs that follow the
+    same-named target morph), never the item's own or vendor fit morphs.
+    Treat every part that moves as one unit alike, or seams open.
+
+    Args:
+        node_labels: Fitted items (label, name, elementID or Parent/Label).
+        enabled: False (default) switches projection off, True back on (the
+            item is re-fitted; the new projection runs after the call), None
+            only reports.
+        remove_existing: With enabled=False, also remove the morphs already
+            projected (the switch alone leaves them deforming this session).
+
+    Returns:
+        ``results``, one per node: ``node``, ``target``, ``previous_enabled``,
+        ``enabled``, ``projected_morphs`` (still present), ``removed_morphs``,
+        ``reprojection_queued`` (enabled=True), or ``error`` for a node that
+        isn't a fitted figure (the others are still processed).
+    """
+    if not node_labels:
+        raise ToolError("node_labels must contain at least one node")
+    return await _execute_by_id("vangard-morph-projection", {
+        "nodeLabels": list(node_labels), "enabled": enabled,
+        "removeExisting": remove_existing})
 
 
 
@@ -240,18 +348,29 @@ async def daz_run_transfer_utility(
         - success: true on success
         - source: confirmed source node label
         - target: confirmed target node label
+        - target_class: its class afterwards (a mesh becomes ``DzFigure``)
+        - follow_target: the source label if the target now follows it
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
         source = scene.resolve_node(source_label)
         target = scene.resolve_node(target_label)
+        src, dst = source.describe().label, target.describe().label
         scene.transfer_utility(
             source, target, binding=transfer_binding, morphs=transfer_morphs,
             uvs=transfer_uvs, material_groups=transfer_material_groups,
             face_groups=transfer_face_groups, fit_to_figure=fit_to_figure,
             parent_to_figure=parent_to_figure, merge_hierarchies=merge_hierarchies)
-        return {"success": True, "source": source.describe().label,
-                "target": target.describe().label}
+        # doTransfer() can rebuild the target as a new DzFigure with a new
+        # elementID, so the handle above goes stale, and Studio's main thread
+        # stays busy for a moment after it returns (fork Bug 43). Look the
+        # nodes up again by label once Studio answers.
+        after = _when_studio_answers(lambda: scene.resolve_node(dst).describe())
+        fitted = _when_studio_answers(
+            lambda: scene.resolve_node(src).fitted_item_info())
+        follows = any(i.element_id == after.element_id for i in fitted)
+        return {"success": True, "source": src, "target": after.label,
+                "target_class": after.type, "follow_target": src if follows else None}
 
     return await _dforce_tool(_run)
 
@@ -471,6 +590,62 @@ async def daz_bake_simulation(node_label: str | None = None) -> dict[str, Any]:
 
     return await _dforce_tool(_run)
 
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_get_rigidity_weights(node_label: str, include_weights: bool = False) -> dict[str, Any]:
+    """Read the rigidity weight map of a figure or prop.
+
+    The map the Node Weight Map Brush lists as "Rigid": per-vertex weights
+    (0-1) the node's rigidity groups use to keep parts (buttons, buckles,
+    badges) from stretching under morphs and fitting. Saved with the geometry.
+    Not dForce pinning (daz_set_dforce_influence_weights).
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of the node.
+        include_weights: Also return every non-zero weight as a sparse
+            ``{"<vertex_index>": weight}`` dict.
+
+    Returns:
+        ``node``, ``has_map``, ``num_vertices`` and with a map ``num_weights``,
+        ``non_zero``, ``min_non_zero``, ``max`` (and ``weights``).
+    """
+    return await _execute_by_id("vangard-get-rigidity-weights", {
+        "nodeLabel": node_label, "includeWeights": include_weights})
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_set_rigidity_weights(
+    node_label: str,
+    weights: dict[str, float] | list[float] | None = None,
+    face_groups: dict[str, float] | None = None,
+    material_groups: dict[str, float] | None = None,
+    clear: bool = False,
+) -> dict[str, Any]:
+    """Write rigidity weights (the Node Weight Map Brush "Rigid" map).
+
+    Creates the map if the node has none, then writes the weights, clamped to
+    0-1 (stored slightly quantized: 0.75 reads back as 0.749996). Saved with
+    the scene or asset.
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of the node.
+        weights: Sparse ``{"<vertex_index>": weight}`` or a dense list with one
+            value per BASE (un-subdivided) vertex.
+        face_groups: ``{face_group: weight}`` for every vertex of the group.
+        material_groups: ``{surface: weight}``, the same for surfaces.
+        clear: Set every weight to 0 first.
+
+    Returns:
+        ``node``, ``created``, ``written`` (vertex writes), ``groups``
+        (``[{group, kind, vertices, weight}]``), ``errors`` (skipped entries),
+        and the resulting ``num_weights``, ``non_zero``, ``min_non_zero``, ``max``.
+    """
+    if weights is None and not face_groups and not material_groups and not clear:
+        raise ToolError("Pass weights, face_groups, material_groups, or clear=True.")
+    return await _execute_by_id("vangard-set-rigidity-weights", {
+        "nodeLabel": node_label, "weights": weights, "faceGroups": face_groups or {},
+        "materialGroups": material_groups or {}, "clear": clear})
 
 
 @mcp.tool(annotations=EDIT)
@@ -741,6 +916,7 @@ async def daz_export_obj(
     node_labels: list[str] | None = None,
     apply_current_pose: bool = True,
     scale_factor: float = 1.0,
+    include_hidden: bool = False,
 ) -> dict[str, Any]:
     """Export scene nodes to a Wavefront OBJ file via DAZ Studio's OBJ exporter.
 
@@ -760,6 +936,8 @@ async def daz_export_obj(
         apply_current_pose: Whether to export the geometry in the current
             frame's posed state (default True).
         scale_factor: Uniform scale applied to exported geometry (default 1.0).
+        include_hidden: Also export faces hidden in the Geometry Editor, which
+            are otherwise dropped silently, and nodes hidden in the viewport.
 
     Returns:
         Dict with keys:
@@ -768,12 +946,13 @@ async def daz_export_obj(
         - output_path: path written
         - exported_nodes: list of node labels included in the export
         - node_count: number of exported nodes
-        - apply_current_pose, scale_factor: echoed settings
+        - apply_current_pose, scale_factor, include_hidden: echoed settings
 
     Notes:
         OBJ does not support morph targets or animations.  Use ``daz_export_fbx``
         when you need those features.  Raises ToolError if the OBJ exporter is
         not installed.
     """
-    return await _export("obj", output_path, node_labels, False,
-                         apply_current_pose, scale_factor)
+    result = await _export("obj", output_path, node_labels, False,
+                           apply_current_pose, scale_factor, include_hidden)
+    return {**result, "include_hidden": include_hidden}

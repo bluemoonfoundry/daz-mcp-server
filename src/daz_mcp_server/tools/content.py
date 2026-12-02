@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import gzip
 import json as _json
 import os
 import time
@@ -301,7 +302,8 @@ async def daz_save_prop_asset(
     Asset via ``DzNodeSupportAssetFilter``: writes the ``.duf`` at
     ``output_path`` and the geometry/UV/rigging data under
     ``<content dir>/data/<vendor>/<product>/<item>/``. The asset then loads
-    like any library prop (daz_load_file). No thumbnail is written. For a
+    like any library prop (daz_load_file). It writes no thumbnail; run
+    daz_render_asset_thumbnail on the node afterwards. For a
     fit-to-figure Wearable Preset use daz_save_wearable_preset.
 
     Args:
@@ -345,42 +347,109 @@ async def daz_save_prop_asset(
     return await run_tool(_run)
 
 
+def _thumbnail_outputs(duf_path: str) -> list[dict[str, Any]]:
+    """The Content Library's thumbnail files for a ``.duf``: ``<name>.duf.png``
+    (91x91, list view) and ``<name>.tip.png`` (256x256, tooltip)."""
+    duf = duf_path.replace("\\", "/")
+    stem = duf[:-4] if duf.lower().endswith(".duf") else duf
+    return [{"path": f"{stem}.duf.png", "size": 91}, {"path": f"{stem}.tip.png", "size": 256}]
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_render_asset_thumbnail(node_labels: list[str], duf_path: str) -> dict[str, Any]:
+    """Render Content-Library thumbnails for an asset ``.duf``.
+
+    Writes ``<name>.duf.png`` (91 px) and ``<name>.tip.png`` (256 px) next to
+    ``duf_path`` (transparent background, replacing existing ones); asset saves
+    write none. A Viewport-engine render of only ``node_labels`` and their
+    children from a temporary 3/4 front camera; the scene is restored after.
+
+    Args:
+        node_labels: Label, name or elementID of each node; framed together.
+        duf_path: The asset's ``.duf`` path (need not exist yet).
+
+    Returns:
+        success, nodes, files (``{path, size}``), restoreErrors (normally empty).
+    """
+    if not node_labels:
+        raise ToolError("node_labels must name at least one node")
+    return await _execute_by_id(
+        "vangard-render-asset-thumbnail",
+        {"nodeLabels": node_labels, "outputs": _thumbnail_outputs(duf_path)})
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_wearable_preset(
     figure_label: str,
     output_path: str,
+    items: list[str] | None = None,
     overwrite: bool = False,
     include_pose: bool = False,
     pose_selection: Literal["modified", "all"] = "modified",
     include_simulation_data: bool = True,
     compress: bool = True,
+    smart_parent: bool = True,
+    thumbnail: bool = True,
+    use_ui_automation: bool = False,
     dialog_timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Save a figure with everything fitted to it as a Wearable(s) Preset (.duf).
+    """Save items fitted to a figure as a Wearable(s) Preset (.duf).
 
-    File > Save As > Wearable(s) Preset, driven by Windows UI Automation
-    because the script API fails (Bug 22): Windows only, same machine as DAZ
-    Studio, DAZ Studio 6 (DS4's dialogs can't be driven). Every fitted or
-    parented item is bundled; unfit what you don't want first. Thumbnails are
-    written too. Safe to repeat for re-saves: pass ``overwrite=True``.
+    Headless File > Save As > Wearable(s) Preset (``DzWearablesAssetFilter``):
+    no dialogs, any OS, Studio 4.24 or 6. Loading the preset fits its items to
+    the selected figure. Safe to repeat with ``overwrite=True``.
 
     Args:
-        figure_label: The figure, with at least one item fitted or parented.
-        output_path: Absolute ``.duf`` path; missing folders are created.
-        overwrite: Replace an existing file (answers "File Already Exists").
-            Without it an existing file is refused before any dialog opens.
-        include_pose: Pose tab: "Include Pose Settings in Preset" (e.g. a
-            heel pose that belongs with shoes). Off by default in Studio.
-        pose_selection: With include_pose, which properties: "modified"
-            (Check Only > Check All Modified Only: just what differs from
-            default) or "all" (the whole pose).
-        include_simulation_data: "Include Simulation Data" (default on).
-        compress: "Compress File" (default on).
-        dialog_timeout: Seconds to wait for each dialog (default 30).
+        figure_label: The figure the items are fitted or parented to.
+        output_path: Absolute path; the extension becomes ``.duf``.
+        items: Labels of the items to save (default: everything fitted or
+            parented to the figure). Labels must be unique in the scene.
+        overwrite: Replace an existing file; otherwise it is refused.
+        include_pose: Save the figure's pose too (e.g. a heel pose for shoes),
+            applied to the figure the preset is loaded onto.
+        pose_selection: With include_pose: "modified" (only values that differ
+            from default) or "all" (every transform).
+        include_simulation_data: Include dForce simulation data (default on).
+        compress: Compress the file (default on).
+        smart_parent: Smart-parent the items on load (default on).
+        thumbnail: Also write the Content Library thumbnails
+            (daz_render_asset_thumbnail); a failure is reported as
+            ``thumbnailError`` and does not fail the save.
+        use_ui_automation: Drive the real dialogs instead (Windows, Studio 6,
+            same machine; always bundles every item, so no ``items``).
+        dialog_timeout: Seconds per dialog with ``use_ui_automation``.
 
     Returns:
-        ``success``, ``outputPath``, ``overwrote`` and the options used.
+        ``success``, ``figure``, ``outputPath``, ``items``, ``overwrote``,
+        ``poseProperties`` and ``thumbnails`` (or ``thumbnailError``).
     """
+    if use_ui_automation:
+        return await _save_wearable_preset_ui(
+            figure_label, output_path, items, overwrite, include_pose, pose_selection,
+            include_simulation_data, compress, dialog_timeout)
+    result = await _execute_by_id("vangard-save-wearable-preset", {
+        "figureLabel": figure_label, "outputPath": output_path, "items": items or [],
+        "overwrite": overwrite, "includePose": include_pose, "poseSelection": pose_selection,
+        "saveSimulationData": include_simulation_data, "compress": compress,
+        "smartParent": smart_parent})
+    if thumbnail:
+        try:
+            thumbs = await daz_render_asset_thumbnail(result["items"], result["outputPath"])
+            result["thumbnails"] = thumbs["files"]
+        except ToolError as exc:
+            result["thumbnailError"] = str(exc)
+    return result
+
+
+async def _save_wearable_preset_ui(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    figure_label: str, output_path: str, items: list[str] | None, overwrite: bool,
+    include_pose: bool, pose_selection: str, include_simulation_data: bool, compress: bool,
+    dialog_timeout: float,
+) -> dict[str, Any]:
+    """daz_save_wearable_preset through Studio's own dialogs (Windows UI Automation)."""
+    if items:
+        raise ToolError("items can't be combined with use_ui_automation=True: the dialog "
+                        "always bundles every item fitted to the figure")
     _ui_automation._require_pywinauto()  # pylint: disable=protected-access
     out = Path(output_path)
     if out.exists() and not overwrite:
@@ -392,11 +461,8 @@ async def daz_save_wearable_preset(
         studio = ""  # older plugin without /capabilities: let the dialogs decide
     if studio.startswith("4."):
         raise ToolError(
-            f"daz_save_wearable_preset needs DAZ Studio 6; this is {studio}, whose "
-            "dialogs UI Automation cannot drive.")
-    # Stays a registered script: DzWearablesAssetFilterAction opens Studio's
-    # save dialog, which only UI automation (below) can drive; its asset filter
-    # has no working silent doSave() (see docstring).
+            f"use_ui_automation needs DAZ Studio 6; this is {studio}, whose dialogs UI "
+            "Automation cannot drive. Use the default headless save.")
     await _execute_by_id_async("vangard-trigger-wearable-save", {"figureLabel": figure_label})
     return await asyncio.to_thread(functools.partial(
         _ui_automation.drive_wearable_preset_save, output_path, dialog_timeout,
@@ -425,6 +491,32 @@ def _find_saved_modifier_files(
     return found
 
 
+async def _save_modifier_asset_headless(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    pre: dict[str, Any], base_data_path: str | None, vendor_name: str, product_name: str,
+    compress: bool, force_unique_ids: bool,
+) -> dict[str, Any]:
+    """daz_save_modifier_asset through DzModifierSupportAssetFilter.doSave()."""
+    base = base_data_path or pre.get("assetContentDir") or pre["contentDirectories"][0]
+    names = [m["name"] for m in pre["morphs"]]
+    started = time.time() - 2.0
+    await _execute_by_id("vangard-save-modifier-asset", {
+        "nodeLabel": pre["node"], "morphNames": names, "baseDataPath": base,
+        "vendorName": vendor_name, "productName": product_name,
+        "compress": compress, "forceUniqueIds": force_unique_ids})
+    files: dict[str, str] | None = None
+    if Path(base).is_dir():
+        files = _find_saved_modifier_files(base, vendor_name, product_name, pre["morphs"], started)
+        missing = [n for n in names if n not in files]
+        if missing:
+            raise ToolError(
+                f"doSave succeeded, but no new .dsf found for {missing} under "
+                f"{base}/data/*/*/*/Morphs/{vendor_name}/{product_name}/ (Studio skips "
+                "morphs from cloud-encrypted files)")
+    return {"success": True, "node": pre["node"], "baseDataPath": base,
+            "vendorName": vendor_name, "productName": product_name,
+            "morphs": names, "files": files}
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_modifier_asset(
     node_label: str,
@@ -432,18 +524,17 @@ async def daz_save_modifier_asset(
     vendor_name: str,
     product_name: str,
     base_data_path: str | None = None,
+    compress: bool = True,
+    force_unique_ids: bool = False,
+    use_ui_automation: bool = False,
     dialog_timeout: float = 30.0,
 ) -> dict[str, Any]:
     """Save named morphs of a node as Content-Library Modifier Assets (.dsf).
 
-    File > Save As > Support Asset > Modifier Asset(s) with exactly
-    ``morph_names`` ticked: the morphs then load with the item in every scene
-    (e.g. a morph made with daz_load_morph_pro on clothing). The script API
-    writes nothing (Bug-Katalog #37), so this drives the dialog by UI
-    Automation and keyboard: Windows only, same machine as DAZ Studio, an
-    unlocked desktop, and Studio comes to the foreground briefly (don't type
-    meanwhile). The node must be backed by a saved Figure/Prop Asset
-    (daz_save_prop_asset), else Studio refuses and the error says so.
+    Headless File > Save As > Support Asset > Modifier Asset(s)
+    (``DzModifierSupportAssetFilter``): the morphs then load with the item in
+    every scene (e.g. a morph made with daz_load_morph_pro on clothing). The
+    node must be backed by a saved Figure/Prop Asset (daz_save_prop_asset).
     Overwrites existing .dsf files of the same name.
 
     Args:
@@ -451,33 +542,45 @@ async def daz_save_modifier_asset(
         morph_names: Internal names or labels of the morphs to save.
         vendor_name: Folder Morphs/<vendor>/.
         product_name: Folder Morphs/<vendor>/<product>/.
-        base_data_path: A configured content directory (default: the dialog's).
-        dialog_timeout: Seconds to wait for the dialog (default 30).
+        base_data_path: A configured content directory (default: the one the
+            node's asset is in).
+        compress: Compress the files (default on).
+        force_unique_ids: Give the saved morphs new unique ids.
+        use_ui_automation: Drive the real dialog instead (Windows, Studio 6,
+            unlocked desktop; Studio comes to the foreground briefly).
+        dialog_timeout: Seconds to wait for the dialog with use_ui_automation.
 
     Returns:
         ``success``, ``node``, ``baseDataPath``, ``vendorName``,
-        ``productName``, ``morphs`` (ticked rows) and ``files`` (morph -> .dsf).
+        ``productName``, ``morphs`` and ``files`` (morph -> .dsf; null when
+        the content directory isn't reachable from this machine).
     """
-    _ui_automation.require_interactive_desktop()
     if not morph_names:
         raise ToolError("morph_names must list at least one morph to save.")
+    if use_ui_automation:
+        _ui_automation.require_interactive_desktop()
 
     pre = await _execute_by_id(
         "vangard-modifier-asset-preflight",
         {"nodeLabel": node_label, "morphNames": morph_names},
     )
-    if str(pre.get("studioVersion", "")).startswith("4."):
+    if use_ui_automation and str(pre.get("studioVersion", "")).startswith("4."):
         # DS4's Qt 4 exposes none of the dialog's widgets (tree, fields,
         # buttons) to UI Automation (verified live on 4.24), so the dialog
         # cannot be driven there; refuse before it is opened.
         raise ToolError(
-            f"daz_save_modifier_asset needs DAZ Studio 6; this is {pre['studioVersion']}, "
-            "whose dialogs UI Automation cannot drive."
+            f"use_ui_automation needs DAZ Studio 6; this is {pre['studioVersion']}, whose "
+            "dialogs UI Automation cannot drive. Use the default headless save."
         )
     if pre["missing"]:
         available = [a["name"] for a in pre["available"]]
         raise ToolError(
             f"Morph(s) {pre['missing']} not found on '{pre['node']}'. Available: {available}"
+        )
+    if not pre.get("isSavedAsset", True):
+        raise ToolError(
+            f"'{pre['node']}' is not backed by a saved Figure/Prop Asset (.dsf; asset file: "
+            f"{pre.get('assetFile') or 'none'}). Save it with daz_save_prop_asset first."
         )
     if base_data_path is not None:
         norm = os.path.normcase(os.path.normpath(base_data_path))
@@ -488,6 +591,10 @@ async def daz_save_modifier_asset(
                 f"base_data_path {base_data_path!r} is not a configured content directory: {dirs}"
             )
         base_data_path = match
+
+    if not use_ui_automation:
+        return await _save_modifier_asset_headless(
+            pre, base_data_path, vendor_name, product_name, compress, force_unique_ids)
 
     started = time.time() - 2.0
     # Stays a registered script: DzModifierAssetFilterAction opens a modal dialog
@@ -525,3 +632,79 @@ async def daz_save_modifier_asset(
         "morphs": ui["ticked"],
         "files": files,
     }
+
+
+def _pose_preset_stats(path: Path) -> dict[str, int]:
+    """Count the channels in a written pose preset (gzip or plain DSON)."""
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    channels = _json.loads(raw).get("scene", {}).get("animations", [])
+    keys = [len(c.get("keys", [])) for c in channels]
+    return {"channels": len(channels), "animatedChannels": sum(1 for n in keys if n > 1),
+            "maxKeys": max(keys, default=0)}
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_save_pose_preset(
+    figure_label: str,
+    output_path: str,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    current_frame_only: bool = False,
+    include_morphs: bool = True,
+    bypass_filter: bool = False,
+    overwrite: bool = False,
+    compress: bool | None = None,
+    thumbnail: bool = False,
+) -> dict[str, Any]:
+    """Save a figure's pose as a Content-Library Pose Preset (.duf).
+
+    Headless File > Save As > Pose Preset (``DzPoseAssetFilter``). By default
+    the scene's animated range, like the dialog's Animated Range; the channels
+    match a dialog save. Unlike daz_save_pose (JSON for daz_load_pose), the
+    preset loads in Studio's Content Library: daz_load_file on a selected
+    figure.
+
+    Args:
+        figure_label: Label, name, elementID or Parent/Label of the figure.
+        output_path: Absolute path; the extension becomes ``.duf``.
+        start_frame: First frame (default: the scene range's start).
+        end_frame: Last frame, inclusive (default: the scene range's end).
+        current_frame_only: Save only the current frame (a static pose).
+        include_morphs: Offer the figure's morphs too (default on; the filter
+            still drops non-pose morphs).
+        bypass_filter: Save every offered property, not just pose ones.
+        overwrite: Replace an existing file; otherwise it is refused.
+        compress: Compress the file (Studio default: on).
+        thumbnail: Also write the Content Library thumbnails of the figure.
+
+    Returns:
+        ``success``, ``figure``, ``outputPath``, ``overwrote``, ``startFrame``
+        / ``endFrame`` (null with current_frame_only), and when the file is
+        reachable from here ``channels``, ``animatedChannels``, ``maxKeys``.
+    """
+    if (not current_frame_only and start_frame is not None and end_frame is not None
+            and end_frame < start_frame):
+        raise ToolError(f"end_frame ({end_frame}) is before start_frame ({start_frame})")
+    duf = Path(output_path).with_suffix(".duf")
+    optional = {"startFrame": start_frame, "endFrame": end_frame, "compressOutput": compress}
+    payload: dict[str, Any] = {
+        "figureLabel": figure_label, "outputPath": duf.as_posix(),
+        "currentFrameOnly": current_frame_only, "includeMorphs": include_morphs,
+        "bypassFilter": bypass_filter, "overwrite": overwrite,
+        **{k: v for k, v in optional.items() if v is not None}}
+    result = await _execute_by_id("vangard-save-pose-preset", payload)
+    if duf.is_file():
+        stats = _pose_preset_stats(duf)
+        if stats["channels"] == 0:
+            raise ToolError(f"doSave succeeded, but {duf} has no channels: nothing on "
+                            f"'{result['figure']}' passed the Pose Preset filter")
+        result.update(stats)
+    if thumbnail:
+        try:
+            thumbs = await daz_render_asset_thumbnail([result["figure"]], result["outputPath"])
+            result["thumbnails"] = thumbs["files"]
+        except ToolError as exc:
+            result["thumbnailError"] = str(exc)
+    return result
