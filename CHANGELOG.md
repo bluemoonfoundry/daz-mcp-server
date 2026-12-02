@@ -11,6 +11,16 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_save_wearable_preset` saves headless by default through
+  `DzWearablesAssetFilter.doSave()`: no dialogs, any OS, Studio 4.24 or 6 (the
+  dialog path refused 4.24). New `items=[...]` saves only those items,
+  `smart_parent` sets Smart Parent, and `thumbnail` (default on) writes the
+  Content Library icons with `daz_render_asset_thumbnail`. `overwrite`,
+  `include_pose` / `pose_selection`, `include_simulation_data` and `compress`
+  work on both paths; pose goes in as per-bone `NodeNames` entries (found live:
+  `PoseTarget` alone saves no pose). The dialog path stays as
+  `use_ui_automation=True`. Harvested from the BlackByteDE fork (8be53bb),
+  which found the `NodeNames` layout behind errCode 98. (daz-mcp-server-949.3)
 - `daz_load_morph_pro` defaults to `load_mode="Auto"`: it probes which of
   `SingleSkinFigure`, `EntireFigure` and `PrimaryNode` Morph Loader Pro accepts
   for the node and loads with that one, returning it as `loadMode`. The old

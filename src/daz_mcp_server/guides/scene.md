@@ -30,13 +30,12 @@ Use these for 5-10x speedup when changing 3+ items:
   section for the BaseDataPath/errCode 98 gotcha).
 - `daz_render_asset_thumbnail`: Render the Content Library thumbnails (`.duf.png`, `.tip.png`)
   for a saved asset; no asset save writes them. Fast Viewport render; the scene is restored.
-- `daz_save_wearable_preset`: Save a figure plus everything fit/parented to it as a
-  Wearable(s) Preset — headless-*ish* equivalent of File > Save As > Wearable(s) Preset,
-  driven via Windows UI Automation since the script API reproducibly fails (Windows-only,
-  requires `pywinauto`; see daz://guide/dazscript's "Wearable Preset" section). For repeated
-  re-saves pass `overwrite=True`; `include_pose=True` (with the default
-  `pose_selection="modified"`) keeps only the pose values that differ from default, such as
-  a heel pose that belongs with shoes.
+- `daz_save_wearable_preset`: Save items fitted to a figure as a Wearable(s) Preset, headless
+  (any OS, Studio 4.24 or 6) — File > Save As > Wearable(s) Preset. `items=[...]` picks the
+  items (default: all fitted); `overwrite=True` for re-saves; `include_pose=True` (with the
+  default `pose_selection="modified"`) keeps only the pose values that differ from default, such
+  as a heel pose that belongs with shoes. Writes the thumbnails too. `use_ui_automation=True`
+  drives Studio 6's dialogs instead.
 - `daz_save_modifier_asset`: Save named morphs of a node (e.g. one made with
   `daz_load_morph_pro` on clothing) as Modifier Assets (`Morphs/<vendor>/<product>/*.dsf`)
   so they load with the item everywhere. Drives the Modifier Asset(s) dialog with UI

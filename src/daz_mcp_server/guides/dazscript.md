@@ -288,29 +288,42 @@ and restores the scene.
 `==` but not `===` (`Scene.findNodeByLabel(x) === Scene.getNode(i)` is false for the same node).
 Compare `node.elementID` instead.
 
-`DzWearablesAssetFilter` (Wearable Preset, auto-fit-to-figure behavior) has no `setNode()` —
-which node(s) to include goes through a `NodeNames` entry in the settings, which is itself a
-`DzSettings` sub-object, not a plain string:
+### Wearable(s) Preset (`DzWearablesAssetFilter`) — headless, confirmed live (4.24 and 6)
+`DzWearablesAssetFilter` has no `setNode()`; the items go in a `NodeNames` sub-settings
+object. **The entry's VALUE is the item's LABEL; the key is ignored.** The filter resolves
+each value with `Scene.findNodeByLabel()`, so labels must be unique, and only the listed
+items are saved:
 
 ```javascript
-var settings = new DzFileIOSettings();
-new DzWearablesAssetFilter().getDefaultOptions(settings);
-var nodeNames = settings.getSettingsValue("NodeNames");   // returns a DzSettings object
-nodeNames.setStringValue(node.getName(), "1");             // key = node name, value arbitrary
-settings.setSettingsValue("NodeNames", nodeNames);          // write back onto the parent
-// MaterialNames works the same way, keyed by material zone name.
+Scene.selectAllNodes(false); figure.select(true);
+var filter = new DzWearablesAssetFilter();
+var s = new DzFileIOSettings();
+filter.getDefaultOptions(s);
+s.setBoolValue("RunSilent", true);          // Bool here, NOT the "yes" string of DzNodeSupportAssetFilter
+var nn = s.getSettingsValue("NodeNames");   // DzSettings sub-object
+nn.setStringValue("0", jacket.getLabel());  // key arbitrary, VALUE = item label
+nn.setStringValue("1", boots.getLabel());
+// Pose (optional): one sub-settings entry per bone NAME holding property names, plus
+// PoseTarget. Saved as "@selection" channels, applied to the figure it is loaded onto.
+var bone = new DzSettings(); bone.setStringValue("0", "ZRotate");
+nn.setSettingsValue("lShldrBend", bone);
+s.setSettingsValue("NodeNames", nn);         // write back onto the parent
+s.setBoolValue("PoseTarget", true);          // alone (without bone entries) saves no pose
+s.setBoolValue("SmartParent", true);
+s.setBoolValue("BypassFilter", true);
+var err = filter.doSave(s, "C:/.../Presets/Wearables/Outfit.duf", "");   // 0 on success
+// Other Bools: CompressOutput, SaveSimulationData. MaterialNames: sub-settings keyed by
+// material, values = property names.
 ```
 
-STILL BROKEN, WORKED AROUND: even with `NodeNames`/`MaterialNames` populated this way
-(confirmed correct via `.toString()` → `<Settings><Setting Key="..." Type="String">1</Setting></Settings>`),
-`doSave()` reproducibly fails with the same generic `errCode 98` under every configuration
-tried (asset-backed vs. ad-hoc node, with/without a parent, keyed by name/label/elementID,
-even a real figure with a real fitted item) — and unlike `DzNodeSupportAssetFilter`, the log
-never records a specific reason. Do not spend more time on this script API; it is not a
-`NodeNames`/settings problem. See Bug-Katalog #22 Teil 2 for the full list of disproven
-hypotheses.
+The old layout `nodeNames.setStringValue(node.getName(), "1")` (key = node, value = dummy)
+makes the filter look for a node *labelled* "1", and `doSave()` fails with the generic
+`errCode 98`/`100`; that is why this API looked broken for so long. Return codes: 98 =
+`NodeNames` empty or the write failed, 100 = no entry resolved to a node, 528 = empty output
+path. `doSave()` writes no thumbnail (see "Asset thumbnails"). The output path need not be in a
+content directory. Found by the BlackByteDE fork; `daz_save_wearable_preset` uses it by default.
 
-**What actually works instead: drive the real GUI action's native dialogs via Windows UI
+**Fallback (`use_ui_automation=True`, Studio 6 only): drive the real GUI action's dialogs via Windows UI
 Automation** (`pywinauto`, Windows-only — see `daz_save_wearable_preset` /
 `_ui_automation.py`). Trigger `MainWindow.getActionMgr().findAction("DzWearablesAssetFilterAction")
 .trigger()` (figure pre-selected, must already have ≥1 item fit/parented to it or DAZ shows a

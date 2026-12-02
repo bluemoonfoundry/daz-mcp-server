@@ -381,38 +381,74 @@ async def daz_render_asset_thumbnail(node_labels: list[str], duf_path: str) -> d
 async def daz_save_wearable_preset(
     figure_label: str,
     output_path: str,
+    items: list[str] | None = None,
     overwrite: bool = False,
     include_pose: bool = False,
     pose_selection: Literal["modified", "all"] = "modified",
     include_simulation_data: bool = True,
     compress: bool = True,
+    smart_parent: bool = True,
+    thumbnail: bool = True,
+    use_ui_automation: bool = False,
     dialog_timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Save a figure with everything fitted to it as a Wearable(s) Preset (.duf).
+    """Save items fitted to a figure as a Wearable(s) Preset (.duf).
 
-    File > Save As > Wearable(s) Preset, driven by Windows UI Automation
-    because the script API fails (Bug 22): Windows only, same machine as DAZ
-    Studio, DAZ Studio 6 (DS4's dialogs can't be driven). Every fitted or
-    parented item is bundled; unfit what you don't want first. Thumbnails are
-    written too. Safe to repeat for re-saves: pass ``overwrite=True``.
+    Headless File > Save As > Wearable(s) Preset (``DzWearablesAssetFilter``):
+    no dialogs, any OS, Studio 4.24 or 6. Loading the preset fits its items to
+    the selected figure. Safe to repeat with ``overwrite=True``.
 
     Args:
-        figure_label: The figure, with at least one item fitted or parented.
-        output_path: Absolute ``.duf`` path; missing folders are created.
-        overwrite: Replace an existing file (answers "File Already Exists").
-            Without it an existing file is refused before any dialog opens.
-        include_pose: Pose tab: "Include Pose Settings in Preset" (e.g. a
-            heel pose that belongs with shoes). Off by default in Studio.
-        pose_selection: With include_pose, which properties: "modified"
-            (Check Only > Check All Modified Only: just what differs from
-            default) or "all" (the whole pose).
-        include_simulation_data: "Include Simulation Data" (default on).
-        compress: "Compress File" (default on).
-        dialog_timeout: Seconds to wait for each dialog (default 30).
+        figure_label: The figure the items are fitted or parented to.
+        output_path: Absolute path; the extension becomes ``.duf``.
+        items: Labels of the items to save (default: everything fitted or
+            parented to the figure). Labels must be unique in the scene.
+        overwrite: Replace an existing file; otherwise it is refused.
+        include_pose: Save the figure's pose too (e.g. a heel pose for shoes),
+            applied to the figure the preset is loaded onto.
+        pose_selection: With include_pose: "modified" (only values that differ
+            from default) or "all" (every transform).
+        include_simulation_data: Include dForce simulation data (default on).
+        compress: Compress the file (default on).
+        smart_parent: Smart-parent the items on load (default on).
+        thumbnail: Also write the Content Library thumbnails
+            (daz_render_asset_thumbnail); a failure is reported as
+            ``thumbnailError`` and does not fail the save.
+        use_ui_automation: Drive the real dialogs instead (Windows, Studio 6,
+            same machine; always bundles every item, so no ``items``).
+        dialog_timeout: Seconds per dialog with ``use_ui_automation``.
 
     Returns:
-        ``success``, ``outputPath``, ``overwrote`` and the options used.
+        ``success``, ``figure``, ``outputPath``, ``items``, ``overwrote``,
+        ``poseProperties`` and ``thumbnails`` (or ``thumbnailError``).
     """
+    if use_ui_automation:
+        return await _save_wearable_preset_ui(
+            figure_label, output_path, items, overwrite, include_pose, pose_selection,
+            include_simulation_data, compress, dialog_timeout)
+    result = await _execute_by_id("vangard-save-wearable-preset", {
+        "figureLabel": figure_label, "outputPath": output_path, "items": items or [],
+        "overwrite": overwrite, "includePose": include_pose, "poseSelection": pose_selection,
+        "saveSimulationData": include_simulation_data, "compress": compress,
+        "smartParent": smart_parent})
+    if thumbnail:
+        try:
+            thumbs = await daz_render_asset_thumbnail(result["items"], result["outputPath"])
+            result["thumbnails"] = thumbs["files"]
+        except ToolError as exc:
+            result["thumbnailError"] = str(exc)
+    return result
+
+
+async def _save_wearable_preset_ui(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    figure_label: str, output_path: str, items: list[str] | None, overwrite: bool,
+    include_pose: bool, pose_selection: str, include_simulation_data: bool, compress: bool,
+    dialog_timeout: float,
+) -> dict[str, Any]:
+    """daz_save_wearable_preset through Studio's own dialogs (Windows UI Automation)."""
+    if items:
+        raise ToolError("items can't be combined with use_ui_automation=True: the dialog "
+                        "always bundles every item fitted to the figure")
     _ui_automation._require_pywinauto()  # pylint: disable=protected-access
     out = Path(output_path)
     if out.exists() and not overwrite:
@@ -424,11 +460,8 @@ async def daz_save_wearable_preset(
         studio = ""  # older plugin without /capabilities: let the dialogs decide
     if studio.startswith("4."):
         raise ToolError(
-            f"daz_save_wearable_preset needs DAZ Studio 6; this is {studio}, whose "
-            "dialogs UI Automation cannot drive.")
-    # Stays a registered script: DzWearablesAssetFilterAction opens Studio's
-    # save dialog, which only UI automation (below) can drive; its asset filter
-    # has no working silent doSave() (see docstring).
+            f"use_ui_automation needs DAZ Studio 6; this is {studio}, whose dialogs UI "
+            "Automation cannot drive. Use the default headless save.")
     await _execute_by_id_async("vangard-trigger-wearable-save", {"figureLabel": figure_label})
     return await asyncio.to_thread(functools.partial(
         _ui_automation.drive_wearable_preset_save, output_path, dialog_timeout,

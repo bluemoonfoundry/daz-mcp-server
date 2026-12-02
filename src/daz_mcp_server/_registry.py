@@ -309,14 +309,141 @@ _CREATE_STRAND_HAIR_SCRIPT = """\
 """
 
 
+# Headless Wearable(s) Preset save (Bug-Katalog #22 Teil 2). Harvested from the
+# BlackByteDE fork (8be53bb); errCode 98 came from a wrong NodeNames layout, not
+# a broken API. What DzWearablesAssetFilter reads in silent mode:
+#   - RunSilent, SmartParent, PoseTarget, BypassFilter, CompressOutput,
+#     SaveSimulationData: Bools (setBoolValue), not "yes" strings.
+#   - NodeNames: String entries whose VALUE is an item's LABEL (key ignored),
+#     resolved with Scene.findNodeByLabel(), so labels must be unique. Only the
+#     listed items are saved.
+#   - Pose (found live on 4.24, 2026-12-02): with PoseTarget on, NodeNames
+#     sub-settings keyed by a bone's NAME, holding property names (XRotate...),
+#     save those channels as "@selection" animations, applied to whatever
+#     figure the preset is loaded onto. PoseTarget alone saves no pose.
+# doSave() codes: 98 = no items, or the write failed; 100 = no label resolved;
+# 528 = empty output path. It writes no thumbnail.
+_SAVE_WEARABLE_PRESET_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
+    var args = getArguments()[0] || {};
+    var fig = resolveNode(args.figureLabel);
+    var i, n;
+    var outPath = String(args.outputPath).replace(/\\\\/g, "/").replace(/\\.[^.\\/]*$/, "") + ".duf";
+    var existed = new DzFileInfo(outPath).exists();
+    if (existed && !args.overwrite) {
+        throw new Error(outPath + " already exists; pass overwrite=True to replace it.");
+    }
+
+    var nodes = [];
+    if (args.items && args.items.length) {
+        for (i = 0; i < args.items.length; i++) nodes.push(resolveNode(args.items[i]));
+    } else {
+        // Same notion of "fitted" as daz_list_fitted_items, minus the figure's bones.
+        for (i = 0; i < Scene.getNumNodes(); i++) {
+            n = Scene.getNode(i);
+            if (!n || n.elementID === fig.elementID || n.inherits("DzBone")) continue;
+            var ft = (typeof n.getFollowTarget === "function") ? n.getFollowTarget() : null;
+            var parent = n.getNodeParent();
+            if ((ft && ft.elementID === fig.elementID) ||
+                (parent && parent.elementID === fig.elementID)) nodes.push(n);
+        }
+    }
+    if (nodes.length === 0) {
+        throw new Error("Nothing to save: no items are fit or parented to '" + fig.getLabel() + "'");
+    }
+    var labels = [];
+    for (i = 0; i < nodes.length; i++) {
+        var lbl = nodes[i].getLabel();
+        var first = Scene.findNodeByLabel(lbl);
+        if (!first || first.elementID !== nodes[i].elementID) {
+            throw new Error("Label '" + lbl + "' is not unique in the scene; the Wearable(s) " +
+                "Preset filter resolves items by label and would save the wrong node. Rename one first.");
+        }
+        labels.push(lbl);
+    }
+
+    var TRANSFORMS = ["XTranslate", "YTranslate", "ZTranslate", "XRotate", "YRotate", "ZRotate",
+                      "XScale", "YScale", "ZScale", "Scale"];
+    function changed(p) { return Math.abs(p.getValue() - p.getDefaultValue()) > 1e-6; }
+    var pose = {}, poseCount = 0;
+    if (args.includePose) {
+        var onlyModified = args.poseSelection !== "all";
+        var skel = fig.getSkeleton ? fig.getSkeleton() : null;
+        if (!skel) throw new Error("'" + fig.getLabel() + "' has no skeleton; include_pose needs a figure");
+        var bones = [skel].concat(skel.getAllBones());
+        for (i = 0; i < bones.length; i++) {
+            var names = [];
+            for (var t = 0; t < TRANSFORMS.length; t++) {
+                var p = bones[i].findProperty(TRANSFORMS[t]);
+                if (p && (!onlyModified || changed(p))) names.push(TRANSFORMS[t]);
+            }
+            if (i === 0 && skel.getObject()) {
+                // Pose-control morphs (hand fists etc.) go under the skeleton's key.
+                var obj = skel.getObject();
+                for (var m = 0; m < obj.getNumModifiers(); m++) {
+                    var mod = obj.getModifier(m);
+                    if (mod.className() !== "DzMorph") continue;
+                    // The value channel is named "Value"; the property name is the
+                    // morph's. Studio 4.24 has getPath(), not getPropertyGroup().
+                    var ch = mod.getValueChannel(), path = "";
+                    try { path = String(ch.getPath()); } catch (e) { path = ""; }
+                    if (path.indexOf("Pose Controls") < 0) continue;
+                    if (!onlyModified || changed(ch)) names.push(String(mod.getName()));
+                }
+            }
+            if (names.length) { pose[bones[i].getName()] = names; poseCount += names.length; }
+        }
+    }
+
+    var prevSel = Scene.getSelectedNodeList();
+    Scene.selectAllNodes(false);
+    fig.select(true);
+    var code;
+    try {
+        var filter = new DzWearablesAssetFilter();
+        var s = new DzFileIOSettings();
+        filter.getDefaultOptions(s);
+        s.setBoolValue("RunSilent", true);
+        var nn = s.getSettingsValue("NodeNames");
+        for (i = 0; i < labels.length; i++) nn.setStringValue(String(i), labels[i]);
+        for (var key in pose) {
+            var sub = new DzSettings();
+            for (var j = 0; j < pose[key].length; j++) sub.setStringValue(String(j), pose[key][j]);
+            nn.setSettingsValue(key, sub);
+        }
+        s.setSettingsValue("NodeNames", nn);
+        s.setBoolValue("SmartParent", args.smartParent !== false);
+        s.setBoolValue("PoseTarget", poseCount > 0);
+        s.setBoolValue("BypassFilter", true);
+        s.setBoolValue("CompressOutput", args.compress !== false);
+        s.setBoolValue("SaveSimulationData", args.saveSimulationData !== false);
+        var err = filter.doSave(s, outPath, "");
+        code = (err && err.valueOf) ? err.valueOf() : err;
+    } finally {
+        Scene.selectAllNodes(false);
+        for (i = 0; i < prevSel.length; i++) prevSel[i].select(true);
+    }
+    if (code !== 0) {
+        var why = {98: "no items resolved, or writing the file failed (check DAZ Studio's log.txt)",
+                   100: "none of the item labels resolved to a scene node",
+                   528: "empty output path"}[code] || "unknown error";
+        throw new Error("DzWearablesAssetFilter.doSave failed (error code " + code + "): " + why);
+    }
+    if (!new DzFileInfo(outPath).exists()) {
+        throw new Error("doSave reported success but no file exists at " + outPath);
+    }
+    return {success: true, figure: fig.getLabel(), outputPath: outPath, items: labels,
+            overwrote: existed, poseProperties: poseCount};
+})()
+"""
+
+
 # Phase 6.12: Wearable Preset save trigger (Bug-Katalog #22 Teil 2)
 # Selects the target figure and fires DzWearablesAssetFilterAction. This
 # BLOCKS on two native dialogs (a file-save dialog, then a Qt options
 # dialog) — must be submitted via the async endpoint. The Python-side
 # tool (daz_save_wearable_preset, _ui_automation.py) drives those dialogs
-# via Windows UI Automation once this has fired; DzWearablesAssetFilter's
-# own doSave() script API reproducibly fails with an unexplained generic
-# error and is not used here (see docs/daz-mcp-bridge-bugs.md #22 Teil 2).
+# via Windows UI Automation once this has fired. Only the fallback
+# (use_ui_automation=True); the default path is the headless script above.
 _TRIGGER_WEARABLE_SAVE_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     var args = getArguments()[0] || {};
     var fig = resolveNode(args.figureLabel);
@@ -913,6 +1040,10 @@ _REGISTRY: dict[str, tuple[str, str]] = {
         "Support Asset > Modifier Asset(s)) — blocks on a modal dialog, submit via "
         "async endpoint only; daz_save_modifier_asset drives it via UI Automation",
         _TRIGGER_MODIFIER_ASSET_SAVE_SCRIPT,
+    ),
+    "vangard-save-wearable-preset": (
+        "Save items fitted to a figure as a Wearable(s) Preset headless (DzWearablesAssetFilter)",
+        _SAVE_WEARABLE_PRESET_SCRIPT,
     ),
     "vangard-trigger-wearable-save": (
         "Select a figure and fire DzWearablesAssetFilterAction (File > Save As > "
