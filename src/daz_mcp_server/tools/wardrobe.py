@@ -592,6 +592,62 @@ async def daz_bake_simulation(node_label: str | None = None) -> dict[str, Any]:
 
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def daz_get_rigidity_weights(node_label: str, include_weights: bool = False) -> dict[str, Any]:
+    """Read the rigidity weight map of a figure or prop.
+
+    The map the Node Weight Map Brush lists as "Rigid": per-vertex weights
+    (0-1) the node's rigidity groups use to keep parts (buttons, buckles,
+    badges) from stretching under morphs and fitting. Saved with the geometry.
+    Not dForce pinning (daz_set_dforce_influence_weights).
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of the node.
+        include_weights: Also return every non-zero weight as a sparse
+            ``{"<vertex_index>": weight}`` dict.
+
+    Returns:
+        ``node``, ``has_map``, ``num_vertices`` and with a map ``num_weights``,
+        ``non_zero``, ``min_non_zero``, ``max`` (and ``weights``).
+    """
+    return await _execute_by_id("vangard-get-rigidity-weights", {
+        "nodeLabel": node_label, "includeWeights": include_weights})
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_set_rigidity_weights(
+    node_label: str,
+    weights: dict[str, float] | list[float] | None = None,
+    face_groups: dict[str, float] | None = None,
+    material_groups: dict[str, float] | None = None,
+    clear: bool = False,
+) -> dict[str, Any]:
+    """Write rigidity weights (the Node Weight Map Brush "Rigid" map).
+
+    Creates the map if the node has none, then writes the weights, clamped to
+    0-1 (stored slightly quantized: 0.75 reads back as 0.749996). Saved with
+    the scene or asset.
+
+    Args:
+        node_label: Label, name, elementID or Parent/Label of the node.
+        weights: Sparse ``{"<vertex_index>": weight}`` or a dense list with one
+            value per BASE (un-subdivided) vertex.
+        face_groups: ``{face_group: weight}`` for every vertex of the group.
+        material_groups: ``{surface: weight}``, the same for surfaces.
+        clear: Set every weight to 0 first.
+
+    Returns:
+        ``node``, ``created``, ``written`` (vertex writes), ``groups``
+        (``[{group, kind, vertices, weight}]``), ``errors`` (skipped entries),
+        and the resulting ``num_weights``, ``non_zero``, ``min_non_zero``, ``max``.
+    """
+    if weights is None and not face_groups and not material_groups and not clear:
+        raise ToolError("Pass weights, face_groups, material_groups, or clear=True.")
+    return await _execute_by_id("vangard-set-rigidity-weights", {
+        "nodeLabel": node_label, "weights": weights, "faceGroups": face_groups or {},
+        "materialGroups": material_groups or {}, "clear": clear})
+
+
 @mcp.tool(annotations=EDIT)
 async def daz_set_dforce_property(
     node_label: str,

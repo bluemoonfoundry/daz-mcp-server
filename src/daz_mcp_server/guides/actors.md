@@ -33,6 +33,9 @@ its exact arguments and values.
   that moves as one unit alike. `daz_fit_clothing(morph_projection=False)` does it while fitting.
 - `daz_run_dforce_simulation`: Run cloth physics simulation.
 - `daz_bake_simulation`: Bake sim results; `daz_set_dforce_property` to tune parameters.
+- `daz_set_rigidity_weights` / `daz_get_rigidity_weights`: The "Rigid" weight map that keeps
+  parts (buttons, buckles) from stretching under morphs and fitting; per vertex or per
+  face/material group. Saved with the geometry. Not dForce pinning.
 - `daz_get_figure_info`, `daz_set_subdivision`: Diagnostics and mesh LOD.
 - `daz_export_fbx`, `daz_export_obj`: Export figure/scene to interchange formats.
 

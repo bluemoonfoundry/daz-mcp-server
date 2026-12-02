@@ -356,3 +356,50 @@ async def test_fit_without_projection_on_a_prop_reports_the_error(scene, monkeyp
 
 async def _no_sleep(_seconds):
     return None
+
+
+# --- rigidity weights (daz-mcp-server-949.8, harvested from fork dcd32ca) ---
+
+@pytest.fixture
+def script_calls(monkeypatch):
+    seen = []
+
+    async def fake(script_id, args):
+        seen.append((script_id, args))
+        return {"node": "Jacket"}
+
+    monkeypatch.setattr(wardrobe, "_execute_by_id", fake)
+    return seen
+
+
+async def test_get_rigidity_weights_payload(script_calls):
+    await wardrobe.daz_get_rigidity_weights("Jacket", include_weights=True)
+    assert script_calls == [("vangard-get-rigidity-weights",
+                             {"nodeLabel": "Jacket", "includeWeights": True})]
+
+
+async def test_set_rigidity_weights_payload(script_calls):
+    await wardrobe.daz_set_rigidity_weights("Jacket", weights={"3": 1.0},
+                                            material_groups={"Buttons": 1.0})
+    assert script_calls == [("vangard-set-rigidity-weights", {
+        "nodeLabel": "Jacket", "weights": {"3": 1.0}, "faceGroups": {},
+        "materialGroups": {"Buttons": 1.0}, "clear": False})]
+
+
+async def test_set_rigidity_weights_needs_something_to_write(script_calls):
+    with pytest.raises(ToolError, match="clear=True"):
+        await wardrobe.daz_set_rigidity_weights("Jacket")
+    assert script_calls == []
+    await wardrobe.daz_set_rigidity_weights("Jacket", weights=[0.0, 1.0])
+    assert script_calls[0][1]["weights"] == [0.0, 1.0]
+
+
+def test_rigidity_scripts_use_the_shape_map():
+    from daz_mcp_server._registry import _REGISTRY
+
+    get = _REGISTRY["vangard-get-rigidity-weights"][1]
+    put = _REGISTRY["vangard-set-rigidity-weights"][1]
+    assert "getRigidityMap()" in get and "setRigidityMap" not in get
+    # Created on demand, sized to the base vertex count, clamped to 0-1.
+    assert "new DzWeightMap()" in put and "setRigidityMap(map)" in put
+    assert "setNumWeights(t.numVerts)" in put and "Math.max(0, Math.min(1, w))" in put

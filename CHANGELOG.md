@@ -61,6 +61,10 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_get_rigidity_weights` / `daz_set_rigidity_weights`: read and write the
+  rigidity weight map (Node Weight Map Brush "Rigid") per vertex, sparse or
+  dense, or per face/material group, creating the map if missing. Harvested
+  from the BlackByteDE fork (dcd32ca). (daz-mcp-server-949.8)
 - `daz_get_hidden_facets` / `daz_set_hidden_facets`: read, hide or show whole
   face groups or surfaces of a mesh the Geometry Editor way, rebuilding the
   cached mesh so the viewport and exporters see it at once (pairs with

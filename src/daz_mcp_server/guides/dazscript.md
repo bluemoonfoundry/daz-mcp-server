@@ -221,6 +221,26 @@ cache is rebuilt: toggle the shape's `lodlevel` property and call
 Studio does not save the state in the `.duf`. Found by the BlackByteDE fork; see
 `daz_set_hidden_facets`.
 
+### Rigidity weight map — confirmed live (4.24 and 6)
+The Node Weight Map Brush's "Rigid" map is `DzShape.getRigidityMap()`, a plain `DzWeightMap`
+sized to the BASE vertex count. `DzRigidMapContext.getWeightMap()` returns a
+`DzTSharedPointer` DazScript can't dereference, which is why it looked unreachable.
+
+```javascript
+var shape = node.getObject().getCurrentShape();
+var map = shape.getRigidityMap();             // null until created
+if (!map) {
+    map = new DzWeightMap();
+    map.setNumWeights(shape.getGeometry().getNumVertices());
+    shape.setRigidityMap(map);
+    map = shape.getRigidityMap();
+}
+map.setFloatWeight(i, 0.75);   // stored quantized: reads back 0.749996
+```
+
+Saved with the geometry (DSON `rigidity`), so it survives a save and reload. Found by the
+BlackByteDE fork; see `daz_set_rigidity_weights`.
+
 ### Auto-follow morph projection on fitted items — confirmed live (4.24 and 6)
 A fitted `DzFigure` (clothing, hair) gets projected copies of the target's active morphs:
 body shapes and pose-driven JCMs. On rigid head-weighted hair they move parts with the neck
