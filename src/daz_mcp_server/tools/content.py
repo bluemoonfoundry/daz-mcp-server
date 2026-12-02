@@ -490,6 +490,32 @@ def _find_saved_modifier_files(
     return found
 
 
+async def _save_modifier_asset_headless(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    pre: dict[str, Any], base_data_path: str | None, vendor_name: str, product_name: str,
+    compress: bool, force_unique_ids: bool,
+) -> dict[str, Any]:
+    """daz_save_modifier_asset through DzModifierSupportAssetFilter.doSave()."""
+    base = base_data_path or pre.get("assetContentDir") or pre["contentDirectories"][0]
+    names = [m["name"] for m in pre["morphs"]]
+    started = time.time() - 2.0
+    await _execute_by_id("vangard-save-modifier-asset", {
+        "nodeLabel": pre["node"], "morphNames": names, "baseDataPath": base,
+        "vendorName": vendor_name, "productName": product_name,
+        "compress": compress, "forceUniqueIds": force_unique_ids})
+    files: dict[str, str] | None = None
+    if Path(base).is_dir():
+        files = _find_saved_modifier_files(base, vendor_name, product_name, pre["morphs"], started)
+        missing = [n for n in names if n not in files]
+        if missing:
+            raise ToolError(
+                f"doSave succeeded, but no new .dsf found for {missing} under "
+                f"{base}/data/*/*/*/Morphs/{vendor_name}/{product_name}/ (Studio skips "
+                "morphs from cloud-encrypted files)")
+    return {"success": True, "node": pre["node"], "baseDataPath": base,
+            "vendorName": vendor_name, "productName": product_name,
+            "morphs": names, "files": files}
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_modifier_asset(
     node_label: str,
@@ -497,18 +523,17 @@ async def daz_save_modifier_asset(
     vendor_name: str,
     product_name: str,
     base_data_path: str | None = None,
+    compress: bool = True,
+    force_unique_ids: bool = False,
+    use_ui_automation: bool = False,
     dialog_timeout: float = 30.0,
 ) -> dict[str, Any]:
     """Save named morphs of a node as Content-Library Modifier Assets (.dsf).
 
-    File > Save As > Support Asset > Modifier Asset(s) with exactly
-    ``morph_names`` ticked: the morphs then load with the item in every scene
-    (e.g. a morph made with daz_load_morph_pro on clothing). The script API
-    writes nothing (Bug-Katalog #37), so this drives the dialog by UI
-    Automation and keyboard: Windows only, same machine as DAZ Studio, an
-    unlocked desktop, and Studio comes to the foreground briefly (don't type
-    meanwhile). The node must be backed by a saved Figure/Prop Asset
-    (daz_save_prop_asset), else Studio refuses and the error says so.
+    Headless File > Save As > Support Asset > Modifier Asset(s)
+    (``DzModifierSupportAssetFilter``): the morphs then load with the item in
+    every scene (e.g. a morph made with daz_load_morph_pro on clothing). The
+    node must be backed by a saved Figure/Prop Asset (daz_save_prop_asset).
     Overwrites existing .dsf files of the same name.
 
     Args:
@@ -516,33 +541,45 @@ async def daz_save_modifier_asset(
         morph_names: Internal names or labels of the morphs to save.
         vendor_name: Folder Morphs/<vendor>/.
         product_name: Folder Morphs/<vendor>/<product>/.
-        base_data_path: A configured content directory (default: the dialog's).
-        dialog_timeout: Seconds to wait for the dialog (default 30).
+        base_data_path: A configured content directory (default: the one the
+            node's asset is in).
+        compress: Compress the files (default on).
+        force_unique_ids: Give the saved morphs new unique ids.
+        use_ui_automation: Drive the real dialog instead (Windows, Studio 6,
+            unlocked desktop; Studio comes to the foreground briefly).
+        dialog_timeout: Seconds to wait for the dialog with use_ui_automation.
 
     Returns:
         ``success``, ``node``, ``baseDataPath``, ``vendorName``,
-        ``productName``, ``morphs`` (ticked rows) and ``files`` (morph -> .dsf).
+        ``productName``, ``morphs`` and ``files`` (morph -> .dsf; null when
+        the content directory isn't reachable from this machine).
     """
-    _ui_automation.require_interactive_desktop()
     if not morph_names:
         raise ToolError("morph_names must list at least one morph to save.")
+    if use_ui_automation:
+        _ui_automation.require_interactive_desktop()
 
     pre = await _execute_by_id(
         "vangard-modifier-asset-preflight",
         {"nodeLabel": node_label, "morphNames": morph_names},
     )
-    if str(pre.get("studioVersion", "")).startswith("4."):
+    if use_ui_automation and str(pre.get("studioVersion", "")).startswith("4."):
         # DS4's Qt 4 exposes none of the dialog's widgets (tree, fields,
         # buttons) to UI Automation (verified live on 4.24), so the dialog
         # cannot be driven there; refuse before it is opened.
         raise ToolError(
-            f"daz_save_modifier_asset needs DAZ Studio 6; this is {pre['studioVersion']}, "
-            "whose dialogs UI Automation cannot drive."
+            f"use_ui_automation needs DAZ Studio 6; this is {pre['studioVersion']}, whose "
+            "dialogs UI Automation cannot drive. Use the default headless save."
         )
     if pre["missing"]:
         available = [a["name"] for a in pre["available"]]
         raise ToolError(
             f"Morph(s) {pre['missing']} not found on '{pre['node']}'. Available: {available}"
+        )
+    if not pre.get("isSavedAsset", True):
+        raise ToolError(
+            f"'{pre['node']}' is not backed by a saved Figure/Prop Asset (.dsf; asset file: "
+            f"{pre.get('assetFile') or 'none'}). Save it with daz_save_prop_asset first."
         )
     if base_data_path is not None:
         norm = os.path.normcase(os.path.normpath(base_data_path))
@@ -553,6 +590,10 @@ async def daz_save_modifier_asset(
                 f"base_data_path {base_data_path!r} is not a configured content directory: {dirs}"
             )
         base_data_path = match
+
+    if not use_ui_automation:
+        return await _save_modifier_asset_headless(
+            pre, base_data_path, vendor_name, product_name, compress, force_unique_ids)
 
     started = time.time() - 2.0
     # Stays a registered script: DzModifierAssetFilterAction opens a modal dialog

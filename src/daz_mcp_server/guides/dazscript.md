@@ -323,6 +323,31 @@ makes the filter look for a node *labelled* "1", and `doSave()` fails with the g
 path. `doSave()` writes no thumbnail (see "Asset thumbnails"). The output path need not be in a
 content directory. Found by the BlackByteDE fork; `daz_save_wearable_preset` uses it by default.
 
+### Modifier Asset(s) (`DzModifierSupportAssetFilter`) — headless, confirmed live (4.24 and 6)
+Saves morphs of a node as `.dsf` files that load with the node's asset. The node must itself
+come from a saved `.dsf` (`node.assetUri.filePath`), or Studio shows a modal "Resource Error"
+whatever `RunSilent` says. **`NodeNames` holds ONE sub-settings entry keyed by the node's NAME,
+whose String VALUES are morph names** (keys ignored):
+
+```javascript
+Scene.selectAllNodes(false); node.select(true);   // root = primary selection when RootLabel is ""
+var f = new DzModifierSupportAssetFilter(), s = new DzFileIOSettings();
+f.getDefaultOptions(s);
+s.setBoolValue("RunSilent", true);                 // Bool, NOT the "yes" string
+s.setStringValue("RootLabel", "");
+s.setStringValue("BaseDataPath", contentDir);      // a configured content directory
+s.setStringValue("VendorName", "Me");              // required
+s.setStringValue("ProductName", "Product");        // required
+var nn = s.getSettingsValue("NodeNames"), sub = new DzSettings();
+sub.setStringValue("0", "MyDress_PullDown");       // VALUE = morph name
+nn.setSettingsValue(node.getName(), sub);
+s.setSettingsValue("NodeNames", nn);
+f.doSave(s, "", "");   // path is ignored: <BaseDataPath>/data/<asset dir>/Morphs/<vendor>/<product>/<morph>.dsf
+```
+
+Morphs from cloud-encrypted files are skipped silently. Found by the BlackByteDE fork;
+`daz_save_modifier_asset` uses it by default.
+
 **Fallback (`use_ui_automation=True`, Studio 6 only): drive the real GUI action's dialogs via Windows UI
 Automation** (`pywinauto`, Windows-only — see `daz_save_wearable_preset` /
 `_ui_automation.py`). Trigger `MainWindow.getActionMgr().findAction("DzWearablesAssetFilterAction")

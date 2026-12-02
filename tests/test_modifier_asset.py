@@ -80,7 +80,8 @@ class TestSaveModifierAsset:
             return_value=_ok({**_preflight(), "studioVersion": "4.24.0.4"}))
         trigger = mock_daz.post(TRIGGER).mock(return_value=_async_submitted("mod-0"))
         with pytest.raises(ToolError, match="needs DAZ Studio 6"):
-            await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p")
+            await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p",
+                                          use_ui_automation=True)
         assert not trigger.called
 
     async def test_success(self, mock_daz, desktop_ok, job_done):
@@ -93,6 +94,7 @@ class TestSaveModifierAsset:
                           return_value={"LD_PullDown": written}):
             result = await daz_save_modifier_asset(
                 "Leather Dress", ["LD_PullDown"], "blackbyte.de", "Product", base_data_path=LIB,
+                use_ui_automation=True,
             )
         assert trigger.called
         assert job_done.await_args.args[0] == "mod-1"
@@ -142,6 +144,7 @@ class TestSaveModifierAsset:
             with pytest.raises(ToolError, match="no new .dsf"):
                 await daz_save_modifier_asset(
                     "Leather Dress", ["LD_PullDown"], "v", "p", dialog_timeout=0.5,
+                    use_ui_automation=True,
                 )
 
     async def test_empty_morph_list_rejected(self, mock_daz, desktop_ok):
@@ -152,8 +155,52 @@ class TestSaveModifierAsset:
         preflight = mock_daz.post(PREFLIGHT).mock(return_value=_ok(_preflight()))
         with patch(f"{UI}.require_interactive_desktop", side_effect=ToolError("locked")):
             with pytest.raises(ToolError, match="locked"):
-                await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p")
+                await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p",
+                                              use_ui_automation=True)
         assert not preflight.called
+
+
+SAVE = "/scripts/vangard-save-modifier-asset/execute"
+
+
+class TestHeadless:
+    async def test_saves_into_the_assets_content_dir(self, mock_daz, tmp_path):
+        lib = str(tmp_path)
+        mock_daz.post(PREFLIGHT).mock(return_value=_ok(
+            {**_preflight(), "isSavedAsset": True, "assetContentDir": lib}))
+        morph_dir = tmp_path / "data" / "V" / "P" / "Dress" / "Morphs" / "me" / "Mine"
+
+        def save(request):
+            morph_dir.mkdir(parents=True)
+            (morph_dir / "LD_PullDown.dsf").write_text("{}")
+            save.args = json.loads(request.content)["args"]
+            return _ok({"success": True, "node": "Leather Dress"})
+
+        mock_daz.post(SAVE).mock(side_effect=save)
+        trigger = mock_daz.post(TRIGGER)
+        r = await daz_save_modifier_asset("Leather Dress", ["Pull Down"], "me", "Mine",
+                                          compress=False)
+        assert save.args["baseDataPath"] == lib and save.args["morphNames"] == ["LD_PullDown"]
+        assert save.args["compress"] is False and save.args["forceUniqueIds"] is False
+        assert r["files"]["LD_PullDown"].endswith("LD_PullDown.dsf")
+        assert not trigger.called
+
+    async def test_refuses_a_node_not_from_a_saved_asset(self, mock_daz):
+        mock_daz.post(PREFLIGHT).mock(return_value=_ok(
+            {**_preflight(), "isSavedAsset": False, "assetFile": ""}))
+        save = mock_daz.post(SAVE)
+        with pytest.raises(ToolError, match="daz_save_prop_asset first"):
+            await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p")
+        assert not save.called
+
+    async def test_headless_works_on_studio_4_without_a_desktop(self, mock_daz, tmp_path):
+        mock_daz.post(PREFLIGHT).mock(return_value=_ok(
+            {**_preflight(), "studioVersion": "4.24.0.4", "isSavedAsset": True,
+             "assetContentDir": "Z:/not/on/this/machine"}))
+        mock_daz.post(SAVE).mock(return_value=_ok({"success": True}))
+        with patch(f"{UI}.require_interactive_desktop", side_effect=ToolError("locked")):
+            r = await daz_save_modifier_asset("Leather Dress", ["LD_PullDown"], "v", "p")
+        assert r["success"] and r["files"] is None
 
 
 class TestFindSavedModifierFiles:

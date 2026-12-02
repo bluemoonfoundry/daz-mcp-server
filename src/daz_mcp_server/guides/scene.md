@@ -38,9 +38,9 @@ Use these for 5-10x speedup when changing 3+ items:
   drives Studio 6's dialogs instead.
 - `daz_save_modifier_asset`: Save named morphs of a node (e.g. one made with
   `daz_load_morph_pro` on clothing) as Modifier Assets (`Morphs/<vendor>/<product>/*.dsf`)
-  so they load with the item everywhere. Drives the Modifier Asset(s) dialog with UI
-  Automation *and keyboard*: Windows-only, unlocked desktop, Studio comes to the
-  foreground briefly. The node must be backed by a saved asset (`daz_save_prop_asset`).
+  so they load with the item everywhere. Headless (any OS, Studio 4.24 or 6); the node must be
+  backed by a saved asset (`daz_save_prop_asset`). `use_ui_automation=True` drives Studio 6's
+  dialog instead.
 
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.

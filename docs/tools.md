@@ -5323,19 +5323,18 @@ Returns:
 | `vendor_name` | str |  | yes |
 | `product_name` | str |  | yes |
 | `base_data_path` | str \| null | `None` |  |
+| `compress` | bool | `True` |  |
+| `force_unique_ids` | bool | `False` |  |
+| `use_ui_automation` | bool | `False` |  |
 | `dialog_timeout` | float | `30.0` |  |
 
 ```text
 Save named morphs of a node as Content-Library Modifier Assets (.dsf).
 
-File > Save As > Support Asset > Modifier Asset(s) with exactly
-``morph_names`` ticked: the morphs then load with the item in every scene
-(e.g. a morph made with daz_load_morph_pro on clothing). The script API
-writes nothing (Bug-Katalog #37), so this drives the dialog by UI
-Automation and keyboard: Windows only, same machine as DAZ Studio, an
-unlocked desktop, and Studio comes to the foreground briefly (don't type
-meanwhile). The node must be backed by a saved Figure/Prop Asset
-(daz_save_prop_asset), else Studio refuses and the error says so.
+Headless File > Save As > Support Asset > Modifier Asset(s)
+(``DzModifierSupportAssetFilter``): the morphs then load with the item in
+every scene (e.g. a morph made with daz_load_morph_pro on clothing). The
+node must be backed by a saved Figure/Prop Asset (daz_save_prop_asset).
 Overwrites existing .dsf files of the same name.
 
 Args:
@@ -5343,12 +5342,18 @@ Args:
     morph_names: Internal names or labels of the morphs to save.
     vendor_name: Folder Morphs/<vendor>/.
     product_name: Folder Morphs/<vendor>/<product>/.
-    base_data_path: A configured content directory (default: the dialog's).
-    dialog_timeout: Seconds to wait for the dialog (default 30).
+    base_data_path: A configured content directory (default: the one the
+        node's asset is in).
+    compress: Compress the files (default on).
+    force_unique_ids: Give the saved morphs new unique ids.
+    use_ui_automation: Drive the real dialog instead (Windows, Studio 6,
+        unlocked desktop; Studio comes to the foreground briefly).
+    dialog_timeout: Seconds to wait for the dialog with use_ui_automation.
 
 Returns:
     ``success``, ``node``, ``baseDataPath``, ``vendorName``,
-    ``productName``, ``morphs`` (ticked rows) and ``files`` (morph -> .dsf).
+    ``productName``, ``morphs`` and ``files`` (morph -> .dsf; null when
+    the content directory isn't reachable from this machine).
 ```
 
 ### `daz_save_prop_asset`

@@ -11,6 +11,15 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_save_modifier_asset` saves headless by default through
+  `DzModifierSupportAssetFilter.doSave()`: no dialog, no unlocked desktop, any
+  OS, Studio 4.24 or 6 (the dialog path refused 4.24). It saves into the
+  content directory the node's asset is in unless `base_data_path` says
+  otherwise; new `compress` and `force_unique_ids`. The preflight now refuses
+  a node that isn't from a saved `.dsf` asset before anything opens. The
+  dialog path stays as `use_ui_automation=True`. Harvested from the
+  BlackByteDE fork (8be53bb), which found the `NodeNames` layout.
+  (daz-mcp-server-949.4)
 - `daz_save_wearable_preset` saves headless by default through
   `DzWearablesAssetFilter.doSave()`: no dialogs, any OS, Studio 4.24 or 6 (the
   dialog path refused 4.24). New `items=[...]` saves only those items,

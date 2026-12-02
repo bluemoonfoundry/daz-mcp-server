@@ -467,8 +467,8 @@ _TRIGGER_WEARABLE_SAVE_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
 # every NodeNames layout tried live (node -> morph, node -> group -> morph,
 # flat, path-style keys, ...): which morphs get saved is chosen only by the
 # checkbox tree in the GUI dialog, which getDefaultOptions()/getOptions()
-# never populate. So, like the Wearable Preset path, the Python side drives
-# the real dialog via UI Automation. The preflight runs synchronously first
+# never populate -- wrong: see the headless script below the preflight. The
+# dialog path (use_ui_automation=True) drives the real dialog via UI Automation. The preflight runs synchronously first
 # so a typo'd morph name fails fast instead of after a dialog was opened.
 _MODIFIER_ASSET_PREFLIGHT_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     var args = getArguments()[0] || {};
@@ -495,9 +495,76 @@ _MODIFIER_ASSET_PREFLIGHT_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
     var cm = App.getContentMgr();
     var dirs = [];
     for (var k = 0; k < cm.getNumContentDirectories(); k++) dirs.push(cm.getContentDirectoryPath(k));
+    // The filter refuses with a MODAL "Resource Error" (RunSilent or not)
+    // unless the node itself comes from a saved .dsf asset.
+    var assetFile = (node.assetUri && node.assetUri.filePath) ? String(node.assetUri.filePath) : "";
+    var assetContentDir = null;
+    for (var d = 0; d < dirs.length && assetFile; d++) {
+        if (new DzFileInfo(dirs[d] + assetFile).exists()) { assetContentDir = dirs[d]; break; }
+    }
     return { node: node.getLabel(), nodeName: node.getName(), morphs: morphs,
              missing: missing, available: available, contentDirectories: dirs,
-             studioVersion: String(App.longVersionString) };
+             studioVersion: String(App.longVersionString), assetFile: assetFile,
+             isSavedAsset: /\\.dsf$/i.test(assetFile), assetContentDir: assetContentDir };
+})()
+"""
+
+# Headless Modifier Asset save (Bug-Katalog #37). Harvested from the
+# BlackByteDE fork (8be53bb); "returns 0, writes nothing" came from a wrong
+# NodeNames layout. What DzModifierSupportAssetFilter reads in silent mode:
+#   - RunSilent, CompressOutput, ForceUniqueIDs: Bools.
+#   - Root node: RootLabel (findNodeByLabel) or, if empty, the primary
+#     selection; we select the node and leave RootLabel empty, so a duplicate
+#     label can't pick the wrong one.
+#   - BaseDataPath (a content directory), VendorName, ProductName: required.
+#   - NodeNames: ONE sub-settings entry keyed by the root node's NAME (or a
+#     bone name), holding String entries whose VALUE is a morph's internal
+#     name; the keys inside are ignored. Morphs from cloud-encrypted files
+#     are skipped silently.
+# The doSave() path argument is ignored: files go to <BaseDataPath>/data/
+# <item asset dir>/Morphs/<vendor>/<product>/<morph>.dsf. With no root node, or
+# a node not from a .dsf asset, Studio shows a modal box; the preflight rules
+# both out.
+_SAVE_MODIFIER_ASSET_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
+    var args = getArguments()[0] || {};
+    var node = resolveNode(args.nodeLabel);
+    var assetFile = (node.assetUri && node.assetUri.filePath) ? String(node.assetUri.filePath) : "";
+    if (!/\\.dsf$/i.test(assetFile)) {
+        throw new Error("Node '" + node.getLabel() + "' is not backed by a saved Figure/Prop " +
+            "Asset (.dsf); save it with daz_save_prop_asset first.");
+    }
+    var prevSel = Scene.getSelectedNodeList();
+    Scene.selectAllNodes(false);
+    node.select(true);
+    var code;
+    try {
+        var f = new DzModifierSupportAssetFilter();
+        var s = new DzFileIOSettings();
+        f.getDefaultOptions(s);
+        s.setBoolValue("RunSilent", true);
+        s.setStringValue("RootLabel", "");
+        s.setStringValue("BaseDataPath", args.baseDataPath);
+        s.setStringValue("VendorName", args.vendorName);
+        s.setStringValue("ProductName", args.productName);
+        var nn = s.getSettingsValue("NodeNames");
+        var sub = new DzSettings();
+        var names = args.morphNames || [];
+        for (var i = 0; i < names.length; i++) sub.setStringValue(String(i), names[i]);
+        nn.setSettingsValue(node.getName(), sub);
+        s.setSettingsValue("NodeNames", nn);
+        s.setBoolValue("CompressOutput", args.compress !== false);
+        s.setBoolValue("ForceUniqueIDs", !!args.forceUniqueIds);
+        var err = f.doSave(s, "", "");
+        code = (err && err.valueOf) ? err.valueOf() : err;
+    } finally {
+        Scene.selectAllNodes(false);
+        for (var j = 0; j < prevSel.length; j++) prevSel[j].select(true);
+    }
+    if (code !== 0) {
+        throw new Error("DzModifierSupportAssetFilter.doSave failed (error code " + code +
+            "); check DAZ Studio's log.txt for a 'Running silent. No ... defined.' line");
+    }
+    return { success: true, node: node.getLabel(), assetFile: assetFile };
 })()
 """
 
@@ -1034,6 +1101,10 @@ _REGISTRY: dict[str, tuple[str, str]] = {
         "Resolve a node and check that the named morphs/modifiers exist on it "
         "before daz_save_modifier_asset opens the Modifier Asset(s) save dialog",
         _MODIFIER_ASSET_PREFLIGHT_SCRIPT,
+    ),
+    "vangard-save-modifier-asset": (
+        "Save named morphs of a node as Modifier Assets headless (DzModifierSupportAssetFilter)",
+        _SAVE_MODIFIER_ASSET_SCRIPT,
     ),
     "vangard-trigger-modifier-asset-save": (
         "Select a node and fire DzModifierAssetFilterAction (File > Save As > "
