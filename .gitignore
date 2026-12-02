@@ -17,3 +17,11 @@ dist/
 
 # Beads / Dolt files (added by bd init)
 .beads/proxieddb/
+
+# Test and tool output
+*.log
+.pytest_cache/
+.benchmarks/
+# Scenes saved into tests/ by hand or by live runs
+tests/*.duf
+tests/*.png

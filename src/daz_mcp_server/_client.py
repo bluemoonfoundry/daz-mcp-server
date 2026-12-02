@@ -1,9 +1,22 @@
-"""Singleton accessors for dazpy clients and the separate content browser."""
+"""Singleton accessors for dazpy clients and the separate content browser.
+
+Two dazpy clients talk to the same DazScriptServer, configured identically
+(``daz_client_options``):
+
+- ``AsyncDazClient`` for the protocol surface (execute, jobs, renders,
+  artifacts, registry). The server lifespan opens and closes it.
+- ``DazClient`` + ``DazScene`` for the scene primitives, which dazpy offers
+  only synchronously. Tools run them in worker threads through
+  ``run_dazpy``, one at a time: ``DazClient`` holds a ``requests.Session``,
+  which is not thread-safe, and DAZ Studio runs scene work on its single main
+  thread anyway. Created on first use; the lifespan closes it.
+"""
 from __future__ import annotations
 
 import asyncio
 import os
-from typing import Callable, TypeVar
+import threading
+from typing import Any, Callable, TypeVar
 
 import httpx
 from dazpy import DazClient, DazScene
@@ -17,7 +30,10 @@ _T = TypeVar("_T")
 
 DAZ_HOST: str = os.environ.get("DAZ_HOST", "localhost")
 DAZ_PORT: int = int(os.environ.get("DAZ_PORT", "18811"))
-DAZ_TIMEOUT: float = float(os.environ.get("DAZ_TIMEOUT", "30.0"))
+# Above the plugin's default 30 s main-thread queue timeout, so a request stuck
+# behind a running script gets the server's 503 STUDIO_BUSY (which says why)
+# before this client gives up with a bare timeout (daz-mcp-server-zpb).
+DAZ_TIMEOUT: float = float(os.environ.get("DAZ_TIMEOUT", "45.0"))
 
 CONTENT_BROWSER_URL: str = os.environ.get("DAZ_CONTENT_BROWSER_URL", "http://localhost:8080")
 
@@ -33,6 +49,21 @@ def _load_token_from_file() -> str:
 
 
 DAZ_API_TOKEN: str = os.environ.get("DAZ_API_TOKEN") or _load_token_from_file()
+
+
+def daz_client_options() -> dict[str, Any]:
+    """Connection options shared by the async and sync dazpy clients."""
+    from ._compat import record  # pylint: disable=import-outside-toplevel  # _compat imports this module
+
+    return {
+        "host": DAZ_HOST,
+        "port": DAZ_PORT,
+        # None, not "": with no env var and no token file dazpy then looks for
+        # the token file itself, the same way for both clients.
+        "token": DAZ_API_TOKEN or None,
+        "timeout": DAZ_TIMEOUT,
+        "on_version_check": record,
+    }
 
 # ---------------------------------------------------------------------------
 # Shared protocol/content clients — set/cleared by the server lifespan
@@ -78,21 +109,33 @@ def get_content_browser_client() -> httpx.AsyncClient:
 _daz_client: DazClient | None = None  # pylint: disable=invalid-name
 _daz_scene: DazScene | None = None  # pylint: disable=invalid-name
 
+# Serializes every synchronous dazpy call (see the module docstring); also
+# guards creating the sync client.
+_dazpy_lock = threading.RLock()
+
 
 def get_daz_client() -> DazClient:
     """Return the singleton DazClient, creating it on first access."""
     global _daz_client  # pylint: disable=global-statement
-    if _daz_client is None:
-        from ._compat import record  # pylint: disable=import-outside-toplevel  # _compat imports this module
+    with _dazpy_lock:
+        if _daz_client is None:
+            _daz_client = DazClient(**daz_client_options())
+        return _daz_client
 
-        _daz_client = DazClient(
-            host=DAZ_HOST,
-            port=DAZ_PORT,
-            token=DAZ_API_TOKEN or None,
-            timeout=DAZ_TIMEOUT,
-            on_version_check=record,
-        )
-    return _daz_client
+
+def close_daz_client() -> None:
+    """Close the sync DazClient (its connection pool) and forget the scene.
+
+    Called when the server lifespan ends; the next ``get_daz_client`` opens a
+    fresh client. An injected test scene (``set_scene``) is left alone.
+    """
+    global _daz_client, _daz_scene  # pylint: disable=global-statement
+    with _dazpy_lock:
+        client, _daz_client = _daz_client, None
+        if client is not None:
+            if _daz_scene is not None and getattr(_daz_scene, "_client", None) is client:
+                _daz_scene = None
+            client.close()
 
 
 def get_scene() -> DazScene:
@@ -114,6 +157,15 @@ def set_scene(scene: DazScene | None) -> None:
     _daz_scene = scene
 
 
+def _locked(fn: Callable[[], _T]) -> _T:
+    with _dazpy_lock:
+        return fn()
+
+
 async def run_dazpy(fn: Callable[[], _T]) -> _T:
-    """Run a synchronous dazpy call in a thread pool to avoid blocking the event loop."""
-    return await asyncio.to_thread(fn)
+    """Run a synchronous dazpy call in a worker thread, one call at a time.
+
+    Off the event loop so async tools (job polling, renders) keep running; one
+    at a time because the sync client's session is not thread-safe.
+    """
+    return await asyncio.to_thread(_locked, fn)

@@ -13,6 +13,8 @@ from fastmcp.exceptions import ToolError
 from daz_mcp_server._client import set_async_daz_client, set_scene
 from daz_mcp_server.tools.render import (
     daz_render,
+    daz_preview,
+    daz_render_with_camera,
     daz_render_async,
     daz_render_with_camera_async,
     daz_batch_render_cameras_async,
@@ -24,10 +26,11 @@ from daz_mcp_server.tools.render import (
     daz_list_requests,
     daz_set_render_quality,
     daz_wait_for_request,
+    StillRunningError,
 )
-from daz_mcp_server.tools.scene import daz_scene_info, daz_load_file, daz_save_scene_copy
-from daz_mcp_server.tools.transform import daz_get_node, daz_set_property
+from daz_mcp_server.tools.scene import daz_load_file, daz_save_scene_copy
 from daz_mcp_server.tools.utility import (
+    daz_find_actions,
     daz_status,
     daz_execute,
     daz_execute_file,
@@ -69,6 +72,33 @@ def mock_scene():
     set_scene(None)
 
 
+class FakeRenderSettings:
+    """Stand-in for dazpy.DazRenderSettings so render tools never reach a live Studio."""
+
+    instances: list["FakeRenderSettings"] = []
+
+    def __init__(self, client=None):
+        self.output_path = "C:/renders/stored.png"
+        self.presets: list[str] = []
+        self.max_samples, self.max_time_secs, self.quality = 5000, 7200, 1.0
+        FakeRenderSettings.instances.append(self)
+
+    def set_quality_preset(self, preset):
+        self.presets.append(preset)
+        self.max_samples = {"draft": 100, "preview": 500, "good": 1500, "final": 5000}[preset]
+
+
+@pytest.fixture(autouse=True)
+def fake_render_settings(monkeypatch):
+    """Like mock_scene: DazRenderSettings(get_daz_client()) would otherwise talk to
+    a real, possibly shared, DAZ Studio instance."""
+    from daz_mcp_server.tools import render as render_tools
+    FakeRenderSettings.instances = []
+    monkeypatch.setattr(render_tools, "DazRenderSettings", FakeRenderSettings)
+    monkeypatch.setattr(render_tools, "get_daz_client", lambda: None)
+    return FakeRenderSettings
+
+
 @pytest.fixture
 def mock_daz():
     """Activate respx mock router for the DazScriptServer base URL."""
@@ -103,9 +133,12 @@ async def test_daz_status_ok(mock_daz):
     mock_daz.get("/status").mock(
         return_value=httpx.Response(200, json={"running": True, "version": dazpy.__version__})
     )
+    mock_daz.get("/capabilities").mock(  # an older plugin without the route
+        return_value=httpx.Response(404, json={"success": False, "error": "Not found"}))
     result = await daz_status()
     assert result["running"] is True
     assert result["version"] == dazpy.__version__
+    assert result["capabilities"] is None
 
 
 async def test_daz_status_connect_error(mock_daz):
@@ -225,146 +258,96 @@ async def test_daz_execute_file_async_http_failure(mock_daz):
         await daz_execute_file_async(script_file="C:/scripts/missing.dsa")
 
 
-# ---------------------------------------------------------------------------
-# daz_scene_info
-# ---------------------------------------------------------------------------
-
-_SCENE_RESULT = {
-    "sceneFile": "C:/scenes/test.duf",
-    "nodeCount": 2,
-    "selectedNode": "Genesis 9",
-    "nodes": [
-        {"name": "Genesis9", "label": "Genesis 9", "type": "DzFigure"},
-        {"name": "Camera", "label": "Camera", "type": "DzCamera"},
-    ],
-}
-
-
-async def test_daz_scene_info_ok(mock_daz):
-    mock_daz.post("/scripts/vangard-scene-info/execute").mock(return_value=_ok(_SCENE_RESULT))
-    result = await daz_scene_info()
-    assert result["nodeCount"] == 2
-    assert result["selectedNode"] == "Genesis 9"
-    assert len(result["nodes"]) == 2
-
-
-async def test_daz_scene_info_unsaved(mock_daz):
-    payload = {**_SCENE_RESULT, "sceneFile": "", "selectedNode": None}
-    mock_daz.post("/scripts/vangard-scene-info/execute").mock(return_value=_ok(payload))
-    result = await daz_scene_info()
-    assert result["sceneFile"] == ""
-    assert result["selectedNode"] is None
-
-
 async def test_execute_by_id_retries_on_404(mock_daz):
     """On 404, scripts are re-registered with DazScriptServer and the call retried."""
     call_count = 0
 
-    def scene_info_side_effect(request):
+    def actions_side_effect(request):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
             return httpx.Response(
                 404,
-                json={"success": False, "error": "Script not found: 'vangard-scene-info'"},
+                json={"success": False, "error": "Script not found: 'vangard-find-actions'"},
             )
-        return _ok(_SCENE_RESULT)
+        return _ok({"query": "x", "count": 0, "matches": []})
 
-    mock_daz.post("/scripts/vangard-scene-info/execute").mock(side_effect=scene_info_side_effect)
+    mock_daz.post("/scripts/vangard-find-actions/execute").mock(side_effect=actions_side_effect)
     mock_daz.post("/scripts/register").mock(
         return_value=httpx.Response(200, json={"success": True, "id": "x", "updated": False})
     )
 
-    result = await daz_scene_info()
-    assert result["nodeCount"] == 2
+    result = await daz_find_actions("x")
+    assert result["count"] == 0
     assert call_count == 2
 
 
-# ---------------------------------------------------------------------------
-# daz_get_node
-# ---------------------------------------------------------------------------
+async def test_execute_by_id_async_retries_on_404(mock_daz):
+    """The async-submit path shares the re-register-on-404 retry (a4m.19)."""
+    from daz_mcp_server._mcp import _execute_by_id_async
+    calls = []
 
-_NODE_RESULT = {
-    "name": "Genesis9",
-    "label": "Genesis 9",
-    "type": "DzFigure",
-    "properties": {
-        "Translation X": 0.0,
-        "Translation Y": 0.0,
-        "Translation Z": 0.0,
-        "Rotation X": 15.0,
-        "Head Size": 0.5,
-    },
-}
+    def submit(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(404, json={"success": False, "error": "Script not found"})
+        return httpx.Response(200, json={"success": True, "request_id": "job-7",
+                                         "status": "queued"})
 
-
-async def test_daz_get_node_ok(mock_daz):
-    mock_daz.post("/scripts/vangard-get-node/execute").mock(return_value=_ok(_NODE_RESULT))
-    result = await daz_get_node("Genesis 9")
-    assert result["label"] == "Genesis 9"
-    assert result["properties"]["Rotation X"] == 15.0
-
-
-async def test_daz_get_node_not_found(mock_daz):
-    mock_daz.post("/scripts/vangard-get-node/execute").mock(
-        return_value=_fail("Node not found: Ghost")
+    mock_daz.post("/scripts/vangard-x/async").mock(side_effect=submit)
+    register = mock_daz.post("/scripts/register").mock(
+        return_value=httpx.Response(200, json={"success": True, "id": "x", "updated": False})
     )
-    with pytest.raises(ToolError, match="Node not found"):
-        await daz_get_node("Ghost")
+    assert await _execute_by_id_async("vangard-x") == {"request_id": "job-7",
+                                                      "status": "queued"}
+    assert len(calls) == 2 and register.called
+
+
+async def test_execute_by_id_non_404_is_not_retried(mock_daz):
+    """Only a 404 triggers re-registration; other server errors map to ToolError."""
+    from daz_mcp_server._mcp import _execute_by_id
+    route = mock_daz.post("/scripts/vangard-x/execute").mock(
+        return_value=httpx.Response(400, json={"success": False, "error_code": "BAD_REQUEST",
+                                               "error": "nope", "retryable": False})
+    )
+    register = mock_daz.post("/scripts/register")
+    with pytest.raises(ToolError, match="nope"):
+        await _execute_by_id("vangard-x")
+    assert route.call_count == 1 and not register.called
 
 
 # ---------------------------------------------------------------------------
-# daz_set_property
+# daz_render — POST /render, then wait on the request
 # ---------------------------------------------------------------------------
 
-async def test_daz_set_property_ok(mock_daz):
-    mock_daz.post("/scripts/vangard-set-property/execute").mock(
-        return_value=_ok({"node": "Genesis 9", "property": "Rotation X", "value": 45.0})
-    )
-    result = await daz_set_property("Genesis 9", "Rotation X", 45.0)
-    assert result["value"] == 45.0
-    assert result["property"] == "Rotation X"
-
-
-async def test_daz_set_property_node_not_found(mock_daz):
-    mock_daz.post("/scripts/vangard-set-property/execute").mock(
-        return_value=_fail("Node not found: Ghost")
-    )
-    with pytest.raises(ToolError, match="Node not found"):
-        await daz_set_property("Ghost", "Rotation X", 0.0)
-
-
-async def test_daz_set_property_prop_not_found(mock_daz):
-    mock_daz.post("/scripts/vangard-set-property/execute").mock(
-        return_value=_fail("Property not found: Foo on Genesis 9")
-    )
-    with pytest.raises(ToolError, match="Property not found"):
-        await daz_set_property("Genesis 9", "Foo", 1.0)
-
-
-async def test_daz_set_property_not_numeric(mock_daz):
-    mock_daz.post("/scripts/vangard-set-property/execute").mock(
-        return_value=_fail("Property is not numeric: Label")
-    )
-    with pytest.raises(ToolError, match="not numeric"):
-        await daz_set_property("Genesis 9", "Label", 1.0)
-
-
-# ---------------------------------------------------------------------------
-# daz_render
-# ---------------------------------------------------------------------------
-
-async def test_daz_render_default(mock_daz):
-    mock_daz.post("/scripts/vangard-render/execute").mock(return_value=_ok({"success": True}))
-    result = await daz_render()
-    assert result["success"] is True
+def _mock_render_done(mock_daz, request_id="rnd-1"):
+    route = mock_daz.post("/render").mock(return_value=_async_submitted(request_id))
+    mock_daz.get(f"/requests/{request_id}/status").mock(
+        return_value=_status_response(request_id, "completed", progress=1.0))
+    mock_daz.get(f"/requests/{request_id}/result").mock(
+        return_value=_result_response(request_id, result={"success": True}))
+    return route
 
 
 async def test_daz_render_with_output_path(mock_daz):
-    mock_daz.post("/scripts/vangard-render/execute").mock(return_value=_ok({"success": True}))
+    route = _mock_render_done(mock_daz)
     result = await daz_render(output_path="C:/renders/out.png")
-    assert result["success"] is True
+    assert result["success"] is True and result["outputPath"] == "C:/renders/out.png"
+    assert result["request_id"] == "rnd-1"
+    assert b"C:/renders/out.png" in route.calls.last.request.content
 
+
+async def test_daz_render_default_uses_stored_output_path(mock_daz):
+    _mock_render_done(mock_daz)
+    result = await daz_render()
+    assert result["outputPath"] == "C:/renders/stored.png"
+
+
+async def test_daz_render_without_any_output_path_refuses(mock_daz, monkeypatch):
+    monkeypatch.setattr(FakeRenderSettings, "__init__",
+                        lambda self, client=None: setattr(self, "output_path", ""))
+    with pytest.raises(ToolError, match="output path is not set"):
+        await daz_render()
 
 
 # ---------------------------------------------------------------------------
@@ -377,14 +360,6 @@ async def test_daz_load_file_merge(mock_scene):
     mock_scene.load.assert_called_once_with("C:/scenes/char.duf")
     assert result["success"] is True
     assert result["file"] == "C:/scenes/char.duf"
-
-
-async def test_daz_load_file_replace(mock_daz):
-    mock_daz.post("/scripts/vangard-load-file/execute").mock(
-        return_value=_ok({"success": True, "file": "C:/scenes/scene.duf"})
-    )
-    result = await daz_load_file("C:/scenes/scene.duf", merge=False)
-    assert result["success"] is True
 
 
 async def test_daz_load_file_not_found(mock_scene):
@@ -498,6 +473,51 @@ async def test_daz_render_async_connect_error(mock_daz):
         await daz_render_async("C:/out.png")
 
 
+async def test_async_submissions_send_the_idempotency_key(mock_daz):
+    seen = []
+
+    def capture(request):
+        seen.append((request.url.path, request.headers.get("Idempotency-Key")))
+        return _async_submitted("rnd-1")
+
+    mock_daz.post("/render").mock(side_effect=capture)
+    mock_daz.post("/render/batch").mock(side_effect=lambda r: (
+        capture(r), httpx.Response(200, json={"request_ids": ["rnd-1"], "total": 1}))[1])
+    mock_daz.post("/execute/async").mock(side_effect=capture)
+    await daz_render_async("C:/out.png", idempotency_key="retry-1")
+    await daz_render_batch([{"output_path": "C:/a.png"}], idempotency_key="retry-2")
+    await daz_execute_file_async("C:/s.dsa", idempotency_key="retry-3")
+    assert seen == [("/render", "retry-1"), ("/render/batch", "retry-2"),
+                    ("/execute/async", "retry-3")]
+
+
+async def test_async_submission_without_key_sends_no_header(mock_daz):
+    seen = []
+    mock_daz.post("/render").mock(side_effect=lambda r: (
+        seen.append(r.headers.get("Idempotency-Key")), _async_submitted("rnd-2"))[1])
+    await daz_render_async("C:/out.png")
+    assert seen == [None]
+
+
+@pytest.mark.parametrize("key", ["", "has space", "x" * 256, "café"])
+async def test_invalid_idempotency_key_is_rejected_before_submitting(mock_daz, key):
+    route = mock_daz.post("/render").mock(return_value=_async_submitted("rnd-3"))
+    with pytest.raises(ToolError, match="idempotency_key"):
+        await daz_render_async("C:/out.png", idempotency_key=key)
+    assert not route.called
+
+
+@pytest.mark.parametrize("status, code, expected", [
+    (409, "IDEMPOTENCY_KEY_IN_FLIGHT", "still being processed"),
+    (422, "IDEMPOTENCY_KEY_REUSED", "already used with different arguments"),
+])
+async def test_idempotency_conflicts_become_clear_tool_errors(mock_daz, status, code, expected):
+    mock_daz.post("/render").mock(return_value=httpx.Response(
+        status, json={"success": False, "error_code": code, "error": "x", "retryable": False}))
+    with pytest.raises(ToolError, match=expected):
+        await daz_render_async("C:/out.png", idempotency_key="k1")
+
+
 # ---------------------------------------------------------------------------
 # daz_render_with_camera_async — now uses POST /render with camera param
 # ---------------------------------------------------------------------------
@@ -597,21 +617,21 @@ async def test_daz_render_batch_with_base(mock_daz):
 # daz_render_animation_async
 # ---------------------------------------------------------------------------
 
-async def test_daz_render_animation_async_ok(mock_daz):
-    mock_daz.post("/scripts/vangard-render-animation/async").mock(
-        return_value=_async_submitted("anim-xyz")
-    )
+async def test_daz_render_animation_async_ok(mock_daz, mock_scene):
+    mock_scene.anim_range.return_value = {"start": 0, "end": 3}
+    mock_daz.post("/render/animation").mock(return_value=_async_submitted("anim-xyz"))
     result = await daz_render_animation_async("/renders/anim")
+    assert result["frames"] == {"start": 0, "end": 3}
     assert result["request_id"] == "anim-xyz"
 
 
 async def test_daz_render_animation_async_with_range(mock_daz):
-    mock_daz.post("/scripts/vangard-render-animation/async").mock(
-        return_value=_async_submitted("anim-range")
-    )
+    route = mock_daz.post("/render/animation").mock(return_value=_async_submitted("anim-range"))
     result = await daz_render_animation_async(
         "/renders/anim", start_frame=10, end_frame=50, camera="Camera 1"
     )
+    body = route.calls.last.request.content
+    assert b"Camera 1" in body and b"{frame}" in body
     assert result["request_id"] == "anim-range"
 
 
@@ -689,6 +709,27 @@ async def test_daz_get_request_result_no_wait(mock_daz):
     )
     result = await daz_get_request_result("render-abc", wait=False)
     assert result["result"] == 42
+
+
+async def test_daz_get_request_result_returns_running_job_with_hint(mock_daz):
+    """A bounded wait that runs out hands back the status instead of blocking."""
+    mock_daz.get("/requests/script-1/result").mock(
+        return_value=_result_response("script-1", status="running"))
+    mock_daz.get("/requests/script-1/status").mock(
+        return_value=_status_response("script-1", "running"))
+    result = await daz_get_request_result("script-1", timeout_seconds=0)
+    assert result["status"] == "running"
+    assert result["done"] is False
+    assert "Call again" in result["hint"]
+
+
+async def test_daz_get_request_result_defaults_to_a_bounded_wait():
+    import inspect
+    from daz_mcp_server.tools import workflow
+    from daz_mcp_server.tools.render import OBSERVE_WAIT_SECONDS
+    assert OBSERVE_WAIT_SECONDS <= 30
+    for fn in (daz_get_request_result, workflow.daz_observe_job):
+        assert inspect.signature(fn).parameters["timeout_seconds"].default == OBSERVE_WAIT_SECONDS
 
 
 async def test_daz_get_request_result_not_found(mock_daz):
@@ -827,33 +868,17 @@ async def test_daz_list_requests_empty(mock_daz):
 # daz_set_render_quality
 # ---------------------------------------------------------------------------
 
-async def test_daz_set_render_quality_draft(mock_daz):
-    mock_daz.post("/scripts/vangard-set-render-quality/execute").mock(
-        return_value=_ok({
-            "preset": "draft",
-            "propertiesSet": [
-                {"property": "Max Samples", "value": 100},
-                {"property": "Render Quality", "value": 0.5},
-            ],
-        })
-    )
+async def test_daz_set_render_quality_applies_dazpy_preset(fake_render_settings):
     result = await daz_set_render_quality("draft")
+    assert fake_render_settings.instances[0].presets == ["draft"]
     assert result["preset"] == "draft"
-    assert len(result["propertiesSet"]) == 2
+    assert result["propertiesSet"][0] == {"property": "Max Samples", "value": 100}
 
 
-async def test_daz_set_render_quality_final(mock_daz):
-    mock_daz.post("/scripts/vangard-set-render-quality/execute").mock(
-        return_value=_ok({
-            "preset": "final",
-            "propertiesSet": [
-                {"property": "Max Samples", "value": 5000},
-                {"property": "Render Quality", "value": 1.0},
-            ],
-        })
-    )
-    result = await daz_set_render_quality("final")
-    assert result["preset"] == "final"
+async def test_daz_set_render_quality_all_presets(fake_render_settings):
+    for preset in ("draft", "preview", "good", "final"):
+        result = await daz_set_render_quality(preset)
+        assert result["preset"] == preset
 
 
 async def test_daz_set_render_quality_invalid_preset():
@@ -861,14 +886,60 @@ async def test_daz_set_render_quality_invalid_preset():
         await daz_set_render_quality("ultra")
 
 
-async def test_daz_set_render_quality_all_presets(mock_daz):
-    """All four presets should reach the execute endpoint without error."""
-    for preset in ("draft", "preview", "good", "final"):
-        mock_daz.post("/scripts/vangard-set-render-quality/execute").mock(
-            return_value=_ok({"preset": preset, "propertiesSet": []})
-        )
-        result = await daz_set_render_quality(preset)
-        assert result["preset"] == preset
+# ---------------------------------------------------------------------------
+# daz_preview and camera checks
+# ---------------------------------------------------------------------------
+
+class _Cam:
+    def __init__(self, label):
+        self.label = label
+
+
+def _scene_with_cameras(mock_scene, *labels, viewport="Perspective View"):
+    mock_scene.camera_info.return_value = [_Cam(label) for label in labels]
+    mock_scene.viewport_camera.return_value = _Cam(viewport)
+
+
+async def test_camera_render_rejects_an_unknown_camera(mock_daz, mock_scene):
+    _scene_with_cameras(mock_scene, "Cam A", "Cam B")
+    route = mock_daz.post("/render").mock(return_value=_async_submitted("rnd-x"))
+    with pytest.raises(ToolError, match="Camera not found.*'Nope'.*Cam A, Cam B"):
+        await daz_render_with_camera("Nope", output_path="C:/out.png")
+    assert not route.called
+
+
+async def test_daz_preview_renders_viewport_and_returns_the_image(mock_daz, mock_scene):
+    import base64
+    import json as _json
+    from daz_mcp_server.tools import render as render_mod
+    render_mod._preview_folder_cache.clear()
+    _scene_with_cameras(mock_scene, "Cam A")
+    mock_daz.get("/capabilities").mock(return_value=httpx.Response(200, json={
+        "security": {"artifact_roots": ["C:/Temp", "C:/Docs"]}}))
+    bodies = []
+    mock_daz.post("/render").mock(side_effect=lambda r: (
+        bodies.append(_json.loads(r.content)), _async_submitted("rnd-p"))[1])
+    mock_daz.get("/requests/rnd-p/status").mock(return_value=_status_response("rnd-p", "completed"))
+    mock_daz.get("/requests/rnd-p/result").mock(return_value=_result_response("rnd-p"))
+    mock_daz.get("/artifacts/rnd-p").mock(return_value=httpx.Response(200, json={
+        "success": True, "request_id": "rnd-p", "status": "completed", "count": 1,
+        "artifacts": [{"artifact_id": "0", "path": "C:/Temp/daz-mcp-preview.png", "url": "",
+                       "available": True, "size": 4, "content_type": "image/png",
+                       "filename": "daz-mcp-preview.png"}]}))
+    mock_daz.get("/artifacts/rnd-p/0").mock(return_value=httpx.Response(200, content=b"PNG!"))
+    image, text = await daz_preview(camera="Cam A", width=320, height=200)
+    assert bodies[0]["engine"] == "viewport"
+    assert bodies[0]["output_path"] == "C:/Temp/daz-mcp-preview.png"
+    assert (bodies[0]["width"], bodies[0]["height"], bodies[0]["camera"]) == (320, 200, "Cam A")
+    assert base64.b64decode(image.data) == b"PNG!" and image.mimeType == "image/png"
+    assert "Cam A" in text.text
+    mock_scene.set_viewport_camera.assert_called_once_with("Perspective View")
+
+
+@pytest.mark.parametrize("size", [{"width": 8}, {"height": 4096}])
+async def test_daz_preview_rejects_odd_sizes(size):
+    with pytest.raises(ToolError, match="16-2048"):
+        await daz_preview(**size)
 
 
 # ---------------------------------------------------------------------------
@@ -905,6 +976,17 @@ async def test_daz_wait_for_request_polls_until_complete(mock_daz):
     assert result["result"]["done"] is True
 
 
+@pytest.mark.parametrize("final", ["completed_after_cancel_request", "completed_after_stale"])
+async def test_daz_wait_for_request_ends_on_every_completed_state(mock_daz, final):
+    mock_daz.get("/requests/render-abc/status").mock(
+        return_value=_status_response("render-abc", final))
+    mock_daz.get("/requests/render-abc/result").mock(
+        return_value=_result_response("render-abc", status=final, result=7))
+    result = await daz_wait_for_request("render-abc", poll_interval_seconds=0.0,
+                                        timeout_seconds=0.0)
+    assert result["result"] == 7
+
+
 async def test_daz_wait_for_request_failed(mock_daz):
     mock_daz.get("/requests/render-abc/status").mock(
         return_value=_status_response("render-abc", "failed")
@@ -922,17 +1004,109 @@ async def test_daz_wait_for_request_cancelled(mock_daz):
     assert result["status"] == "cancelled"
 
 
-async def test_daz_wait_for_request_timeout(mock_daz):
-    import asyncio
+async def test_daz_wait_for_request_timeout_names_the_running_request(mock_daz):
     mock_daz.get("/requests/render-abc/status").mock(
         return_value=_status_response("render-abc", "running")
     )
-    with pytest.raises(asyncio.TimeoutError):
+    with pytest.raises(StillRunningError, match="render-abc.*still running") as info:
         await daz_wait_for_request(
             "render-abc",
             poll_interval_seconds=0.0,
             timeout_seconds=0.0,
         )
+    assert isinstance(info.value, ToolError)
+    assert "daz_get_request_result" in str(info.value)
+
+
+async def test_daz_wait_for_request_starts_with_short_polls(mock_daz, monkeypatch):
+    """A fast job (a 0.3 s viewport preview) must not pay the full interval:
+    sleeps start at 0.1 s and double up to poll_interval_seconds (hd6)."""
+    from daz_mcp_server.tools import render  # pylint: disable=import-outside-toplevel
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(render.asyncio, "sleep", fake_sleep)
+    calls = 0
+
+    def status_side_effect(request):
+        nonlocal calls
+        calls += 1
+        return _status_response("render-abc", "running" if calls < 8 else "completed")
+
+    mock_daz.get("/requests/render-abc/status").mock(side_effect=status_side_effect)
+    mock_daz.get("/requests/render-abc/result").mock(
+        return_value=_result_response("render-abc", result={"done": True}))
+    await daz_wait_for_request("render-abc", poll_interval_seconds=2.0)
+    assert sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 2.0])
+
+
+class _FakeContext:
+    """Records MCP progress notifications; request-scoped state like FastMCP's."""
+
+    def __init__(self):
+        self.progress: list[tuple[float, float | None, str | None]] = []
+        self._state: dict = {}
+
+    async def get_state(self, key):
+        return self._state.get(key)
+
+    async def set_state(self, key, value, *, serializable=True):
+        self._state[key] = value
+
+    async def report_progress(self, progress, total=None, message=None):
+        self.progress.append((progress, total, message))
+
+
+async def test_daz_wait_for_request_reports_frame_progress(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+    ctx = _FakeContext()
+    monkeypatch.setattr(render_mod, "get_context", lambda: ctx)
+    steps = iter([("running", 0.25), ("running", 0.25), ("running", 0.5), ("completed", 1.0)])
+
+    def status(request):
+        state, progress = next(steps)
+        response = _status_response("rnd-anim", state, progress)
+        body = response.json()
+        body["progress_supported"] = True
+        return httpx.Response(200, json=body)
+
+    mock_daz.get("/requests/rnd-anim/status").mock(side_effect=status)
+    mock_daz.get("/requests/rnd-anim/result").mock(
+        return_value=_result_response("rnd-anim", result={"frames": 4}))
+    await daz_wait_for_request("rnd-anim", poll_interval_seconds=0.0)
+    # the repeated 25% is not re-sent: MCP progress must increase
+    assert [(p, t) for p, t, _ in ctx.progress] == [(25.0, 100.0), (50.0, 100.0), (100.0, 100.0)]
+    assert "25%" in ctx.progress[0][2]
+
+
+async def test_progress_without_frames_reports_seconds_waited(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+    ctx = _FakeContext()
+    monkeypatch.setattr(render_mod, "get_context", lambda: ctx)
+    steps = iter(["queued", "running", "completed"])
+    mock_daz.get("/requests/rnd-1/status").mock(
+        side_effect=lambda request: _status_response("rnd-1", next(steps)))
+    mock_daz.get("/requests/rnd-1/result").mock(return_value=_result_response("rnd-1"))
+    await daz_wait_for_request("rnd-1", poll_interval_seconds=0.01)
+    values = [p for p, _, _ in ctx.progress]
+    assert values == sorted(values) and len(set(values)) == len(values)
+    assert all(total is None for _, total, _ in ctx.progress)
+
+
+async def test_progress_failure_never_fails_the_wait(mock_daz, monkeypatch):
+    from daz_mcp_server.tools import render as render_mod
+
+    class Broken(_FakeContext):
+        async def report_progress(self, progress, total=None, message=None):
+            raise RuntimeError("client went away")
+
+    monkeypatch.setattr(render_mod, "get_context", Broken)
+    mock_daz.get("/requests/rnd-2/status").mock(return_value=_status_response("rnd-2", "completed"))
+    mock_daz.get("/requests/rnd-2/result").mock(return_value=_result_response("rnd-2"))
+    assert (await daz_wait_for_request("rnd-2", poll_interval_seconds=0.0))["status"] == "completed"
 
 
 # ---------------------------------------------------------------------------
@@ -1114,3 +1288,119 @@ async def test_daz_wait_for_scene_event_filter_param_derived_from_categories(moc
     assert "render" in filter_val
     assert "scene" in filter_val
     assert "render.finished" not in filter_val
+
+
+# ---------------------------------------------------------------------------
+# Merged sync/async tools and their deprecated aliases (a4m.25)
+# ---------------------------------------------------------------------------
+
+async def test_daz_render_wait_false_submits_and_returns(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen["body"] = _json.loads(request.content)
+        seen["key"] = request.headers.get("Idempotency-Key")
+        return _async_submitted("rnd-nowait")
+
+    mock_daz.post("/render").mock(side_effect=capture)
+    status = mock_daz.get("/requests/rnd-nowait/status")
+    out = await daz_render("C:/o.png", width=640, height=480, engine="iray",
+                           wait=False, idempotency_key="k-1")
+    assert out["request_id"] == "rnd-nowait" and out["status"] == "queued"
+    assert seen["body"]["width"] == 640 and seen["body"]["engine"] == "iray"
+    assert seen["key"] == "k-1"
+    assert not status.called  # did not wait
+
+
+async def test_daz_render_wait_true_passes_options_and_key(mock_daz):
+    import json as _json
+    seen = {}
+    route = _mock_render_done(mock_daz)
+    route.mock(side_effect=lambda request: (seen.update(
+        body=_json.loads(request.content), key=request.headers.get("Idempotency-Key"))
+        or _async_submitted("rnd-1")))
+    out = await daz_render("C:/o.png", iray_samples=50, idempotency_key="k-2")
+    assert out["success"] is True and out["request_id"] == "rnd-1"
+    assert seen["body"]["iray_samples"] == 50 and seen["key"] == "k-2"
+
+
+async def test_daz_batch_render_cameras_wait_false_sanitizes_filenames(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen.update(_json.loads(request.content))
+        return httpx.Response(202, json={"request_ids": ["rnd-0"], "total": 1})
+
+    mock_daz.post("/render/batch").mock(side_effect=capture)
+    from daz_mcp_server.tools.render import daz_batch_render_cameras
+    out = await daz_batch_render_cameras(["Cam: Wide"], "/r", "shot", wait=False)
+    assert out == {"request_ids": ["rnd-0"], "total": 1, "cameras": ["Cam: Wide"]}
+    assert seen["variants"][0]["output_path"].endswith("shot_Cam__Wide.png")
+
+
+async def test_daz_execute_script_file(mock_daz):
+    import json as _json
+    seen = {}
+
+    def capture(request):
+        seen.update(_json.loads(request.content))
+        return _ok("from file")
+
+    mock_daz.post("/execute").mock(side_effect=capture)
+    out = await daz_execute(script_file="C:/s/x.dsa", args={"a": 1})
+    assert out["result"] == "from file"
+    assert seen["scriptFile"] == "C:/s/x.dsa" and "script" not in seen
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"script": "1", "script_file": "C:/x.dsa"}])
+async def test_daz_execute_needs_exactly_one_source(mock_daz, kwargs):
+    with pytest.raises(ToolError, match="exactly one of script or script_file"):
+        await daz_execute(**kwargs)
+
+
+async def test_deprecated_aliases_name_their_replacement():
+    from daz_mcp_server._mcp import mcp
+    tools = {t.name: t for t in await mcp.list_tools(run_middleware=False)}
+    expected = {
+        "daz_render_async": "daz_render(..., wait=False)",
+        "daz_render_with_camera_async": "daz_render_with_camera(..., wait=False)",
+        "daz_batch_render_cameras_async": "daz_batch_render_cameras(..., wait=False)",
+        "daz_render_animation_async": "daz_render_animation(..., wait=False)",
+        "daz_execute_file": "daz_execute(script_file=...)",
+        "daz_execute_file_async": "daz_run_script_job",
+    }
+    for name, replacement in expected.items():
+        desc = tools[name].description
+        assert desc.startswith("Deprecated, removed in 0.12.0"), name
+        assert replacement in desc, name
+
+
+async def test_daz_execute_timeout_says_studio_may_still_be_busy(mock_daz):
+    mock_daz.post("/execute").mock(side_effect=httpx.ReadTimeout("timed out"))
+    with pytest.raises(ToolError) as info:
+        await daz_execute(script="while(true){}")
+    message = str(info.value)
+    assert "may still be running" in message
+    assert "Don't retry" in message
+    assert "script_running_ms" in message
+
+
+async def test_daz_execute_busy_passes_the_server_reason_through(mock_daz):
+    reason = ("a script has been running on DAZ Studio's main thread for 42 s "
+              "(it may be long-running, or waiting on a dialog in DAZ Studio)")
+    mock_daz.post("/execute").mock(return_value=httpx.Response(
+        503, headers={"Retry-After": "2"},
+        json={"success": False, "error_code": "STUDIO_BUSY", "error": "DAZ Studio is busy",
+              "detail": reason, "retryable": True}))
+    with pytest.raises(ToolError) as info:
+        await daz_execute(script="return 1;")
+    assert "42 s" in str(info.value)
+    assert "other DAZ tools get the same answer" in str(info.value)
+
+
+def test_client_timeout_stays_above_the_plugin_queue_timeout():
+    from daz_mcp_server import _client  # pylint: disable=import-outside-toplevel
+
+    assert _client.DAZ_TIMEOUT > 30  # the plugin's DEFAULT_QUEUE_TIMEOUT_SEC

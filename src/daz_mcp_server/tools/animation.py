@@ -3,19 +3,36 @@ from __future__ import annotations
 
 from typing import Any
 
+from dazpy.exceptions import DazError, PropertyNotFoundError
 from fastmcp.exceptions import ToolError
 
-from .._mcp import mcp, _execute_by_id
-from .._client import get_scene, get_daz_client, run_dazpy
-from .._errors import handle_dazpy_error
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
+from .._mcp import mcp
+from .._client import get_async_daz_client, get_scene, run_dazpy
+from .._errors import handle_dazpy_error, run_tool
+
+
+def _keyed_property(node_label: str, property_name: str) -> tuple[str, Any]:
+    """Resolve (node label, DazProperty) for a keyframe tool."""
+    node = get_scene().resolve_node(node_label)
+    try:
+        prop = node.find_numeric_property(property_name)
+    except PropertyNotFoundError as e:
+        raise ToolError(f"Property not found: {property_name} on {node_label}") from e
+    return node.describe().label, prop
+
+
+def _frame_out(frame: float) -> float | int:
+    return int(frame) if float(frame).is_integer() else frame
 
 
 # ---------------------------------------------------------------------------
-# Tools — keyframe management (delegate to registered DazScript)
+# Tools — keyframe management. Frames are timeline frames, converted to
+# DzTime ticks by dazpy (the old scripts used the frame number as ticks).
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_keyframe(
     node_label: str,
     property_name: str,
@@ -40,37 +57,22 @@ async def daz_set_keyframe(
       - frame: frame number
       - value: value set at the keyframe
 
-    Example:
-        # Animate character moving right (0 to 100cm over 30 frames)
-        daz_set_keyframe("Genesis 9", "XTranslate", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "XTranslate", frame=30, value=100)
-
-        # Animate rotation (0 to 90 degrees over 60 frames)
-        daz_set_keyframe("Genesis 9", "YRotate", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "YRotate", frame=60, value=90)
-
-        # Animate morph (fade in smile)
-        daz_set_keyframe("Genesis 9", "PHMSmile", frame=0, value=0)
-        daz_set_keyframe("Genesis 9", "PHMSmile", frame=15, value=0.8)
-
     Note:
         - DAZ Studio interpolates between keyframes automatically
         - Setting a keyframe at an existing frame updates the value
         - Frames are typically 0-based integers
         - Use daz_set_frame_range() to define the animation length first
     """
-    return await _execute_by_id(
-        "vangard-set-keyframe",
-        {
-            "nodeLabel": node_label,
-            "propertyName": property_name,
-            "frame": frame,
-            "value": value,
-        },
-    )
+    def _run() -> dict[str, Any]:
+        label, prop = _keyed_property(node_label, property_name)
+        kept = prop.set_key_at_frame(frame, value)
+        return {"success": True, "node": label, "property": prop.label, "frame": frame,
+                "value": value if kept is None else kept}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_keyframes(
     node_label: str,
     property_name: str,
@@ -88,35 +90,21 @@ async def daz_get_keyframes(
       - keyframes: Array of {frame, value} objects
       - count: Number of keyframes
 
-    Example:
-        # Get keyframes for a property
-        result = daz_get_keyframes("Genesis 9", "XTranslate")
-        print(f"Found {result['count']} keyframes:")
-        for kf in result['keyframes']:
-            print(f"  Frame {kf['frame']}: {kf['value']}")
-
-        # Copy keyframes to another property
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_set_keyframe("Genesis 8", "XTranslate", kf['frame'], kf['value'])
-
-        # Check if property is animated
-        result = daz_get_keyframes("Genesis 9", "YRotate")
-        if result['count'] > 0:
-            print("Property is animated")
-
     Note:
         - Returns empty array if property has no keyframes
         - Keyframes are returned in frame order
-        - Frame numbers are integers, values are floats
+        - Frame numbers are integers (fractional if a key sits between
+          frames), values are floats
     """
-    return await _execute_by_id(
-        "vangard-get-keyframes",
-        {"nodeLabel": node_label, "propertyName": property_name},
-    )
+    def _run() -> dict[str, Any]:
+        _label, prop = _keyed_property(node_label, property_name)
+        keys = [{"frame": _frame_out(f), "value": v} for f, v in prop.keys_by_frame()]
+        return {"keyframes": keys, "count": len(keys)}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_remove_keyframe(
     node_label: str,
     property_name: str,
@@ -139,27 +127,21 @@ async def daz_remove_keyframe(
       - frame: frame number
       - removed: true if keyframe existed and was removed, false if no keyframe at that frame
 
-    Example:
-        # Remove specific keyframe
-        daz_remove_keyframe("Genesis 9", "XTranslate", frame=15)
-
-        # Remove all keyframes one by one
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_remove_keyframe("Genesis 9", "XTranslate", kf['frame'])
-
     Note:
         - If no keyframe exists at the frame, removed=false (not an error)
         - Other keyframes remain unchanged
         - Use daz_clear_animation() to remove all keyframes at once
     """
-    return await _execute_by_id(
-        "vangard-remove-keyframe",
-        {"nodeLabel": node_label, "propertyName": property_name, "frame": frame},
-    )
+    def _run() -> dict[str, Any]:
+        label, prop = _keyed_property(node_label, property_name)
+        removed = prop.remove_key_at_frame(frame)
+        return {"success": True, "node": label, "property": prop.label, "frame": frame,
+                "removed": removed}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_clear_animation(
     node_label: str,
     property_name: str,
@@ -179,27 +161,18 @@ async def daz_clear_animation(
       - property: property label
       - removed: number of keyframes removed
 
-    Example:
-        # Clear animation from a property
-        result = daz_clear_animation("Genesis 9", "XTranslate")
-        print(f"Removed {result['removed']} keyframes")
-
-        # Clear all transform animations
-        transforms = ["XTranslate", "YTranslate", "ZTranslate",
-                      "XRotate", "YRotate", "ZRotate"]
-        for prop in transforms:
-            daz_clear_animation("Genesis 9", prop)
-
     Note:
         - Removes all keyframes in a single operation
         - More efficient than calling daz_remove_keyframe() repeatedly
         - Property retains its current value after clearing
         - Returns count of keyframes that were removed
     """
-    return await _execute_by_id(
-        "vangard-clear-animation",
-        {"nodeLabel": node_label, "propertyName": property_name},
-    )
+    def _run() -> dict[str, Any]:
+        label, prop = _keyed_property(node_label, property_name)
+        return {"success": True, "node": label, "property": prop.label,
+                "removed": prop.clear_keys()}
+
+    return await run_tool(_run)
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +180,7 @@ async def daz_clear_animation(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_frame(frame: int) -> dict[str, Any]:
     """Set current animation frame.
 
@@ -221,22 +194,6 @@ async def daz_set_frame(frame: int) -> dict[str, Any]:
       - success: true
       - frame: new current frame
       - previousFrame: frame number before the change
-
-    Example:
-        # Jump to specific frame
-        daz_set_frame(30)
-
-        # Render each frame of animation
-        info = daz_get_animation_info()
-        for frame in range(info['startFrame'], info['endFrame'] + 1):
-            daz_set_frame(frame)
-            daz_render(output_path=f"frame_{frame:04d}.png")
-
-        # Preview keyframes
-        keyframes = daz_get_keyframes("Genesis 9", "XTranslate")
-        for kf in keyframes['keyframes']:
-            daz_set_frame(kf['frame'])
-            # ... preview or inspect ...
 
     Note:
         - Scene updates to show animated state at the frame
@@ -256,7 +213,7 @@ async def daz_set_frame(frame: int) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any]:
     """Set animation frame range (start and end).
 
@@ -273,16 +230,6 @@ async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any
       - endFrame: new end frame
       - previousStart: previous start frame
       - previousEnd: previous end frame
-
-    Example:
-        # Set 120-frame animation (4 seconds at 30fps)
-        daz_set_frame_range(0, 119)
-
-        # Set 300-frame animation (10 seconds at 30fps)
-        daz_set_frame_range(0, 299)
-
-        # Set custom range starting from frame 10
-        daz_set_frame_range(10, 100)
 
     Note:
         - Frame range is inclusive (both start and end frames are included)
@@ -314,7 +261,7 @@ async def daz_set_frame_range(start_frame: int, end_frame: int) -> dict[str, Any
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_animation_info() -> dict[str, Any]:
     """Get animation timeline info (current frame, range, fps).
 
@@ -329,25 +276,6 @@ async def daz_get_animation_info() -> dict[str, Any]:
       - totalFrames: total number of frames (endFrame - startFrame + 1)
       - durationSeconds: animation duration in seconds
 
-    Example:
-        # Get timeline info
-        info = daz_get_animation_info()
-        print(f"Current frame: {info['currentFrame']}")
-        print(f"Range: {info['startFrame']}-{info['endFrame']}")
-        print(f"Duration: {info['durationSeconds']} seconds")
-        print(f"FPS: {info['fps']}")
-
-        # Render entire animation
-        info = daz_get_animation_info()
-        for frame in range(info['startFrame'], info['endFrame'] + 1):
-            daz_set_frame(frame)
-            daz_render(output_path=f"output/frame_{frame:04d}.png")
-
-        # Check if at end of animation
-        info = daz_get_animation_info()
-        if info['currentFrame'] >= info['endFrame']:
-            print("At end of animation")
-
     Note:
         - FPS is typically 30 in DAZ Studio
         - Frame range is inclusive (both start and end are included)
@@ -356,21 +284,11 @@ async def daz_get_animation_info() -> dict[str, Any]:
     """
     def _run() -> dict:
         scene = get_scene()
-        client = get_daz_client()
         current = scene.frame()
         anim = scene.anim_range()
         # DAZ Studio uses 4800 ticks/second; time_step = ticks per frame
-        # getTimeStep() returns a DzTime object, which serialises to a dict;
-        # .valueOf() yields the tick count (Number(ts) would return 0).
-        ts_result = client.execute(
-            "(function(){ return Scene.getTimeStep().valueOf(); })();"
-        )
-        raw_step = ts_result.value
-        step = (
-            raw_step
-            if isinstance(raw_step, (int, float)) and not isinstance(raw_step, bool) and raw_step > 0
-            else 160  # 160 ticks @ 30 fps
-        )
+        # (dazpy falls back to 160, i.e. 30 fps, on a non-numeric reply).
+        step = scene.time_step()
         fps = round(4800 / step)
         start = anim["start"]
         end = anim["end"]
@@ -388,3 +306,60 @@ async def daz_get_animation_info() -> dict[str, Any]:
         return await run_dazpy(_run)
     except Exception as e:
         handle_dazpy_error(e)
+
+
+_MAX_SAMPLE_FRAMES = 200
+
+
+def _r(point: Any) -> list[float]:
+    return [round(float(c), 3) for c in point]
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_sample_figure_frames(
+    frames: list[int],
+    figure: str | None = None,
+    bones: list[str] | None = None,
+    surfaces: list[str] | None = None,
+) -> dict[str, Any]:
+    """Sample a figure's deformed mesh across animation frames, summarized per frame.
+
+    One native call evaluates the figure at each frame (the current frame is
+    restored). Use it to check an animation without rendering: feet sinking
+    through or floating above the floor (``lowest_y``), a hand reaching a
+    target (``bones``), or where part of the body goes (``surfaces``).
+
+    Args:
+        frames: Frame numbers, 1-200.
+        figure: Figure label or name (default: the first figure).
+        bones: Bone names whose world positions to return per frame.
+        surfaces: Limit the bounding box to these surfaces' vertices
+            (e.g. ["Hands"]); default: the whole figure (base cage).
+
+    Returns:
+        ``figure``, ``vertex_count``, ``frames`` ([{frame, bbox: {min, max},
+        lowest_y, bones?}], world cm) and ``range`` ({lowest_y, lowest_frame}).
+    """
+    if not 1 <= len(frames) <= _MAX_SAMPLE_FRAMES:
+        raise ToolError(f"frames must list 1-{_MAX_SAMPLE_FRAMES} frame numbers; "
+                        f"got {len(frames)}")
+    try:
+        geo = await get_async_daz_client().export_geometry_frames(
+            frames, node=figure, bones=bones or None, surfaces=surfaces or None)
+    except DazError as exc:
+        handle_dazpy_error(exc)
+    out_frames = []
+    for i, frame in enumerate(geo.frames):
+        verts = geo.vertices[i]
+        lo = [min(v[k] for v in verts) for k in range(3)] if verts else [0.0] * 3
+        hi = [max(v[k] for v in verts) for k in range(3)] if verts else [0.0] * 3
+        entry: dict[str, Any] = {"frame": frame, "bbox": {"min": _r(lo), "max": _r(hi)},
+                                 "lowest_y": round(lo[1], 3)}
+        if geo.bone_names:
+            entry["bones"] = {name: _r(geo.bones[i][b])
+                              for b, name in enumerate(geo.bone_names)}
+        out_frames.append(entry)
+    lowest = min(out_frames, key=lambda f: f["lowest_y"])
+    return {"figure": figure or "first figure", "vertex_count": geo.num_vertices,
+            "frames": out_frames,
+            "range": {"lowest_y": lowest["lowest_y"], "lowest_frame": lowest["frame"]}}

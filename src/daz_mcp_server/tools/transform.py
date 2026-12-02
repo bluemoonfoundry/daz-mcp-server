@@ -3,12 +3,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from .._mcp import mcp, _execute_by_id
-from .._client import get_scene, run_dazpy
-from .._errors import handle_dazpy_error
+from dazpy import NodeInfo
+from dazpy.exceptions import NodeNotFoundError, PropertyNotFoundError
+from fastmcp.exceptions import ToolError
+
+from .._annotations import DESTRUCTIVE, EDIT, READ_ONLY
+from .._mcp import mcp
+from .._client import get_scene
+from .._errors import run_tool as _run_tool
 
 
-@mcp.tool(tags={"desktop"})
+def _node_info(info: NodeInfo) -> dict[str, Any]:
+    return {"label": info.label, "name": info.name, "type": info.type,
+            "elementID": info.element_id, "parent": info.parent}
+
+
+
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_get_node(node_label: str) -> dict[str, Any]:
     """Return all numeric properties of a scene node.
 
@@ -29,10 +40,22 @@ async def daz_get_node(node_label: str) -> dict[str, Any]:
       - parent: parent node label, or null
       - properties: mapping of property label → current numeric value
     """
-    return await _execute_by_id("vangard-get-node", {"nodeLabel": node_label})
+    def _run() -> dict[str, Any]:
+        node = get_scene().resolve_node(node_label)
+        info = node.describe()
+        return {
+            "name": info.name,
+            "label": info.label,
+            "type": info.type,
+            "elementID": info.element_id,
+            "parent": info.parent,
+            "properties": node.numeric_properties(include_modifiers=True),
+        }
+
+    return await _run_tool(_run)
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_find_nodes(query: str) -> dict[str, Any]:
     """List every scene node whose label or internal name equals ``query``.
 
@@ -46,10 +69,17 @@ async def daz_find_nodes(query: str) -> dict[str, Any]:
     Returns:
         Dict with query, count, and matches[{label, name, type, elementID, parent}].
     """
-    return await _execute_by_id("vangard-find-nodes", {"query": query})
+    if not query:
+        raise ToolError("query is required")
+
+    def _run() -> dict[str, Any]:
+        matches = [_node_info(i) for i in get_scene().find_nodes(query)]
+        return {"query": query, "count": len(matches), "matches": matches}
+
+    return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_property(
     node_label: str,
     property_name: str,
@@ -74,13 +104,22 @@ async def daz_set_property(
       - property: property label as confirmed by DAZ Studio
       - value: the value read back after setting
     """
-    return await _execute_by_id(
-        "vangard-set-property",
-        {"nodeLabel": node_label, "propertyName": property_name, "value": value},
-    )
+    def _run() -> dict[str, Any]:
+        node = get_scene().resolve_node(node_label)
+        info = node.describe()
+        try:
+            written = node.set_numeric_property(property_name, value)
+        except PropertyNotFoundError as e:
+            raise ToolError(f"Property not found: {property_name} on {node_label}") from e
+        except TypeError as e:
+            raise ToolError(str(e)) from e
+        return {"node": info.label, "elementID": info.element_id,
+                "property": written.label, "value": written.value}
+
+    return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_delete_node(node_label: str) -> dict[str, Any]:
     """Remove a node and its children from the scene.
 
@@ -95,20 +134,21 @@ async def daz_delete_node(node_label: str) -> dict[str, Any]:
     Returns:
         Dict with deleted (label confirmed) and child_count (children removed).
 
-    Examples:
-        daz_delete_node("Key Light")
-        daz_delete_node("Fill Light")
-        daz_delete_node("Camera 2")
-
     Notes:
         - Use daz_scene_info or daz_list_lights / daz_list_cameras first to
           confirm the exact label before deleting.
         - Save the scene first with daz_save_scene if you want a recovery point.
     """
-    return await _execute_by_id("vangard-delete-node", {"nodeLabel": node_label})
+    def _run() -> dict[str, Any]:
+        node = get_scene().resolve_node(node_label)
+        info = node.describe()
+        node.delete()
+        return {"deleted": info.label, "child_count": info.num_children}
+
+    return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_set_parent(
     node_label: str,
     parent_label: str,
@@ -134,27 +174,32 @@ async def daz_set_parent(
       - newParent: New parent label
       - previousParent: Previous parent label (or null if was root)
 
-    Example:
-        # Attach sword to right hand (maintain position)
-        result = daz_set_parent("Sword", "rHand", maintain_world_transform=True)
-        # Sword stays in place, now follows hand movements
-
-        # Parent camera to figure (follows figure)
-        result = daz_set_parent("Camera 1", "Genesis 9", maintain_world_transform=True)
-
-        # Unparent node (make it root) - parent to Scene root
-        result = daz_set_parent("Prop", "Scene", maintain_world_transform=True)
-
     Note:
         When maintain_world_transform=True, the node's world position is preserved,
         but its local transform values (X/Y/Z Translate, Rotate) will change to
         account for the new parent's transform.
     """
-    return await _execute_by_id("vangard-set-parent", {
-        "nodeLabel": node_label,
-        "parentLabel": parent_label,
-        "maintainWorldTransform": maintain_world_transform,
-    })
+    def _run() -> dict[str, Any]:
+        scene = get_scene()
+        node = scene.resolve_node(node_label)
+        info = node.describe()
+        if parent_label == "Scene":
+            try:
+                new_parent = scene.resolve_node(parent_label)
+            except NodeNotFoundError:
+                new_parent = None  # "Scene" means the scene root
+        else:
+            new_parent = scene.resolve_node(parent_label)
+        if new_parent is None:
+            node.unparent(preserve_world_transform=maintain_world_transform)
+            new_label = None
+        else:
+            node.reparent(new_parent, preserve_world_transform=maintain_world_transform)
+            new_label = new_parent.describe().label
+        return {"success": True, "node": info.label, "newParent": new_label,
+                "previousParent": info.parent}
+
+    return await _run_tool(_run)
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +251,7 @@ def _apply_transforms_to_node(node: Any, transforms: dict[str, float]) -> list[s
     return applied
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_transform(
     node_labels: list[str],
     transforms: dict[str, float],
@@ -227,25 +272,6 @@ async def daz_batch_transform(
       - successCount: Number of nodes successfully transformed
       - failureCount: Number of nodes that failed
       - total: Total number of nodes attempted
-
-    Example:
-        # Move multiple props to the right
-        daz_batch_transform(
-            ["Prop1", "Prop2", "Prop3"],
-            {"XTranslate": 100}
-        )
-
-        # Rotate and scale multiple objects
-        daz_batch_transform(
-            ["Chair", "Table", "Lamp"],
-            {"YRotate": 45, "Scale": 1.2}
-        )
-
-        # Reset rotation for all cameras
-        daz_batch_transform(
-            ["Camera 1", "Camera 2", "Camera 3"],
-            {"XRotate": 0, "YRotate": 0, "ZRotate": 0}
-        )
 
     Note:
         Transform properties include: XTranslate, YTranslate, ZTranslate,
@@ -277,13 +303,10 @@ async def daz_batch_transform(
             "total": len(results),
         }
 
-    try:
-        return await run_dazpy(_run)
-    except Exception as e:
-        handle_dazpy_error(e)
+    return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_visibility(
     node_labels: list[str],
     visible: bool = True,
@@ -299,16 +322,6 @@ async def daz_batch_visibility(
       - successCount: Number of nodes successfully modified
       - failureCount: Number of nodes that failed
       - total: Total number of nodes attempted
-
-    Example:
-        # Hide all cameras
-        daz_batch_visibility(["Camera 1", "Camera 2", "Camera 3"], visible=False)
-
-        # Show multiple props
-        daz_batch_visibility(["Sword", "Shield", "Helmet"], visible=True)
-
-        # Hide environment elements for character close-up
-        daz_batch_visibility(["Ground", "Sky Dome", "Background"], visible=False)
 
     Note:
         Hidden nodes are not visible in the viewport or renders, but remain
@@ -341,13 +354,10 @@ async def daz_batch_visibility(
             "total": len(results),
         }
 
-    try:
-        return await run_dazpy(_run)
-    except Exception as e:
-        handle_dazpy_error(e)
+    return await _run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_select(
     node_labels: list[str],
     add_to_selection: bool = False,
@@ -363,16 +373,6 @@ async def daz_batch_select(
       - selected: Array of node labels that were successfully selected
       - count: Number of nodes selected
       - total: Total number of node labels provided
-
-    Example:
-        # Select multiple characters
-        daz_batch_select(["Genesis 9", "Genesis 8 Female"])
-
-        # Add props to current selection
-        daz_batch_select(["Sword", "Shield"], add_to_selection=True)
-
-        # Select all lights in scene
-        daz_batch_select(["Spot Light 1", "Distant Light 1", "Point Light 1"])
 
     Note:
         Selection affects which nodes appear in the Scene/Parameters panes
@@ -397,7 +397,4 @@ async def daz_batch_select(
             "total": len(node_labels),
         }
 
-    try:
-        return await run_dazpy(_run)
-    except Exception as e:
-        handle_dazpy_error(e)
+    return await _run_tool(_run)

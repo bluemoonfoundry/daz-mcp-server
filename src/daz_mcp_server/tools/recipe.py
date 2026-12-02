@@ -7,14 +7,19 @@ data the model can act on instead of ``ToolError``.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from dazpy import recipe as dz_recipe
 from dazpy.exceptions import RecipeNotAppliedError, RecipeValidationError
+from fastmcp.exceptions import ResourceError, ToolError
 
+from .._annotations import CREATE, EDIT, READ_ONLY
 from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error
 from .._mcp import mcp
+from . import render
+from .render import StillRunningError, daz_wait_for_request
 
 _DEFAULT_TAG = {"default"}
 
@@ -42,8 +47,9 @@ recipe names an asset, give a path string or an asset reference object:
 ``type`` (expected content type) and ``resolved`` (a pin written by tools).
 Precedence: ``path`` > ``sku`` > ``product`` > ``find``.  ``find`` searches the
 content browser when ``DAZ_BROWSER_URL`` is set and reachable, otherwise
-Studio's own search.  An ``asset_ref`` object from a content-browser tool can be
-pasted in as is.  Actors also accept:
+Studio's own search; an ambiguous ``find`` lists candidates to pin in the
+error's ``allowed`` (daz://guide/recipe).  An ``asset_ref``
+object from a content-browser tool can be pasted in as is.  Actors also accept:
 - ``node``: take over the figure with that Scene-pane label if it exists,
   otherwise create the figure from ``asset`` and label it ``node``.
 - ``presets``: ordered asset references applied to the figure.
@@ -92,7 +98,7 @@ async def _call(fn) -> dict[str, Any]:
         raise  # unreachable: handle_dazpy_error always raises
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 @_with_v2_help
 async def daz_recipe_validate(recipe: dict[str, Any]) -> dict[str, Any]:
     """Validate a scene recipe and check that the files it references exist.
@@ -108,7 +114,7 @@ async def daz_recipe_validate(recipe: dict[str, Any]) -> dict[str, Any]:
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 @_with_conflict_help
 @_with_v2_help
 async def daz_recipe_plan(
@@ -129,7 +135,7 @@ async def daz_recipe_plan(
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=EDIT)
 @_with_conflict_help
 @_with_v2_help
 async def daz_recipe_apply(
@@ -153,7 +159,7 @@ async def daz_recipe_apply(
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=READ_ONLY)
 async def daz_recipe_observe(recipe: dict[str, Any]) -> dict[str, Any]:
     """Compare the scene with a recipe without changing anything.
 
@@ -167,7 +173,7 @@ async def daz_recipe_observe(recipe: dict[str, Any]) -> dict[str, Any]:
     return await _call(_run)
 
 
-@mcp.tool(tags=_DEFAULT_TAG)
+@mcp.tool(tags=_DEFAULT_TAG, annotations=CREATE)
 async def daz_recipe_render(
     recipe: dict[str, Any],
     shots: list[str] | None = None,
@@ -175,17 +181,58 @@ async def daz_recipe_render(
 ) -> dict[str, Any]:
     """Render the recipe's shots (all, or the shot ids in ``shots``).
 
-    Last step of validate -> plan -> apply -> render.  Returns
-    ``{shots: [{id, camera, output, ...}]}``.  Refuses with
-    ``{ok: false, reason, observe}`` when the recipe is not applied, has pending
-    changes or conflicts, or a shot camera was changed by hand; apply first, or
-    pass ``force=True`` to render the scene as it is.
+    Last step of validate -> plan -> apply -> render.  Returns ``{shots: [{shot_id,
+    camera_label, output, status, result}]}``, waiting up to 300 s in all
+    (DAZ_MCP_SYNC_WAIT_SECONDS); unfinished shots come back with ``done: false``
+    and ``pending`` ids for ``daz_observe_job``.  Refuses with ``{ok: false,
+    reason, observe}`` when the recipe is not applied, has pending changes or
+    conflicts, or a shot camera was changed by hand; apply first, or pass
+    ``force=True`` to render the scene as it is.
     """
-    def _run() -> dict:
-        out = dz_recipe.render(recipe, get_scene(), shots=shots, force=force)
+    def _submit() -> dict:
+        out = dz_recipe.render(recipe, get_scene(), shots=shots, force=force, wait=False)
         return {"shots": [s.to_dict() for s in out]}
 
-    return await _call(_run)
+    submitted = await _call(_submit)
+    if "shots" not in submitted:
+        return submitted  # {ok: false, ...}: fixable, nothing rendered
+    return await _wait_for_shots(submitted["shots"])
+
+
+async def _wait_for_shots(shot_dicts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Wait for each submitted shot render within one SYNC_WAIT_SECONDS budget."""
+    deadline = time.monotonic() + render.SYNC_WAIT_SECONDS
+    pending: list[str] = []
+    for shot in shot_dicts:
+        result = shot.setdefault("result", {})
+        request_id = result.get("request_id")
+        if not request_id:
+            continue
+        try:
+            done = await daz_wait_for_request(
+                request_id, poll_interval_seconds=2.0,
+                timeout_seconds=max(0.0, deadline - time.monotonic()))
+        except StillRunningError as e:
+            shot["status"] = e.state
+            pending.append(request_id)
+            continue
+        except ToolError as e:
+            shot["status"] = "failed"
+            result.update(success=False, error=str(e))
+            continue
+        shot["status"] = done.get("status", "completed")
+        if done.get("duration_ms") is not None:
+            result["duration_ms"] = done["duration_ms"]
+        if isinstance(done.get("result"), dict):
+            result.update({k: v for k, v in done["result"].items()
+                           if k in ("file_size_bytes", "output_path", "duration_ms")})
+    out: dict[str, Any] = {"shots": shot_dicts}
+    if pending:
+        out.update(done=False, pending=pending, hint=(
+            f"{len(pending)} shot(s) are still rendering in DAZ Studio. Collect each with "
+            "daz_observe_job(request_id, 'result'), or stop it with daz_observe_job("
+            "request_id, 'cancel')."))
+    return out
 
 
 @mcp.resource("daz://recipe/schema")
@@ -197,4 +244,11 @@ def daz_recipe_schema_resource() -> str:
 @mcp.resource("daz://recipe/schema/{version}")
 def daz_recipe_schema_version_resource(version: str) -> str:
     """JSON Schema for scene recipes of a given version (1 or 2)."""
-    return json.dumps(dz_recipe.recipe_schema(int(version)))
+    try:
+        number: int | str = int(version)
+    except ValueError:
+        number = version  # recipe_schema rejects it and names the supported versions
+    try:
+        return json.dumps(dz_recipe.recipe_schema(number))  # type: ignore[arg-type]
+    except ValueError as e:
+        raise ResourceError(str(e)) from e

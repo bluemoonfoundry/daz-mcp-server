@@ -18,6 +18,7 @@ the repo's development guide), not from here.
 
 from ._mcp import mcp  # noqa: F401 — creates the FastMCP instance + lifespan
 from . import tools  # noqa: F401 — registers all @mcp.tool() functions  # pylint: disable=unused-import
+from . import _prompts  # noqa: F401 — registers the workflow prompts  # pylint: disable=unused-import
 from ._profile import configure_profile
 
 
@@ -25,6 +26,7 @@ ACTIVE_PROFILE = configure_profile(mcp)
 
 # Re-export every tool function so `from daz_mcp_server.server import daz_x`
 # keeps working regardless of which tools/<module>.py it actually lives in.
+# tests/test_server_reexports.py fails if a tools module is missing here.
 from .tools.spatial import *  # noqa: F401,F403
 from .tools.transform import *  # noqa: F401,F403
 from .tools.scene import *  # noqa: F401,F403
@@ -36,9 +38,15 @@ from .tools.animation import *  # noqa: F401,F403
 from .tools.material import *  # noqa: F401,F403
 from .tools.utility import *  # noqa: F401,F403
 from .tools.content import *  # noqa: F401,F403
-from .tools.cinematic import *  # noqa: F401,F403
+from .tools.cinematic_camera import *  # noqa: F401,F403
+from .tools.cinematic_performance import *  # noqa: F401,F403
+from .tools.cinematic_look import *  # noqa: F401,F403
+from .tools.node_config import *  # noqa: F401,F403
 from .tools.wardrobe import *  # noqa: F401,F403
 from .tools.hair import *  # noqa: F401,F403
+from .tools.shell import *  # noqa: F401,F403
+from .tools.workflow import *  # noqa: F401,F403
+from .tools.recipe import *  # noqa: F401,F403
 
 
 def main() -> None:

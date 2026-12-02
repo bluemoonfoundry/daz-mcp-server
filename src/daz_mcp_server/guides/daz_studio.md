@@ -4,7 +4,7 @@ Read this before any DAZ Studio session involving cameras, lighting, posing, or 
 
 ## MCP Surface
 
-Normal sessions use the compact MCP profile. It has ten tools.
+Normal sessions use the compact MCP profile. It has eleven tools.
 
 To build a scene declaratively, use the five scene recipe tools: describe the
 scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
@@ -12,20 +12,45 @@ scene as JSON (schema: `daz://recipe/schema`), then `daz_recipe_validate`,
 `daz_recipe_observe` at any time. Re-applying an edited recipe changes only what
 changed and never silently overwrites hand edits. See `daz://guide/recipe`.
 
-For anything a recipe cannot express, the five job tools form one workflow:
+For anything a recipe cannot express, the four job tools form one workflow:
 
 1. `daz_inspect_scene` before choosing a script.
-2. `daz_run_script_job` for repeatable scene work, or `daz_submit_job` for
-   a general file-backed DazScript job.
+2. `daz_run_script_job` to queue a `.dsa`/`.ds` file as a job.
 3. `daz_observe_job` for live progress and the terminal result.
-4. `daz_fetch_artifact` for an image or file declared in the job manifest.
+4. `daz_fetch_artifact` for an image or file declared in the job manifest
+   (pass `thumbnail=256` to preview a large render cheaply).
+
+After changing the scene, `daz_preview` shows it: a viewport render returned
+as an image in a second or two (pass `camera` to look through a scene camera).
+
+`daz_get_performance_stats` reports where a session's time went: time inside
+tools versus time between calls. Call it with `reset=true` before a task when
+asked to time it, and again after.
+
+### Posing performance: never search for a pose by trial and error
+
+On a Genesis figure, every bone-rotation `setValue()` costs about 10 ms,
+because DAZ Studio re-evaluates the corrective morphs driven by that joint.
+Translations and position reads (`getWSPos()`) cost microseconds. A script
+that nudges rotations in a loop and checks the result (coordinate descent,
+finite-difference IK) makes thousands of rotation changes: one such
+arm-folding solver ran 21-34 s per call, and a variant froze Studio for about
+4 minutes (live, G9, 2026-11-28/29). Studio answers nothing else meanwhile.
+
+Instead:
+
+- Start from a library pose close to the goal, then adjust a few bones.
+- Compute joint angles in plain JavaScript math from bone positions read
+  once (two-bone IK is closed-form), then set each rotation once.
+- If a script must iterate, cap it at a few dozen rotation changes and
+  report how far it got.
 
 Use a unique JSONL report file for each submission. Keep long work file-backed;
 inline scripts do not preserve the script filename or its relative includes.
 Static DazScript reference material lives at `daz://help/{topic}`.
 
 In the `desktop` profile (`DAZ_MCP_PROFILE=desktop`, for clients such as
-Claude Desktop that cannot write files on the DAZ Studio machine) the same ten
+Claude Desktop that cannot write files on the DAZ Studio machine) the same eleven
 tools are there, plus direct scripting. Use `daz_execute` for a short script
 whose result you want back, `daz_submit_script` to queue a long inline script
 as a job (observe it with `daz_observe_job`), and `daz_write_script` to have
@@ -33,9 +58,11 @@ DAZ Studio save a `.dsa` file whose returned path you then pass to
 `daz_run_script_job`. Never pass `daz_run_script_job` a path from your own
 sandbox: the file must exist on the DAZ Studio machine.
 
-The detailed tools named later in this document require the expert profile.
-Set `DAZ_MCP_PROFILE=expert` in the MCP server environment and restart the MCP
-client when doing low-level development or one-off scene surgery. The expert
+The detailed tools named later in this document require the expert profile,
+or a profile with their domain added (`DAZ_MCP_PROFILE=desktop,render,camera`;
+see `daz://profiles`). Set it in the MCP server environment and restart the
+MCP client when doing low-level development or one-off scene surgery. Worked
+examples for those tools are in `daz://guide/tool_examples`. The expert
 profile changes visibility only; it uses the same implementations as compact.
 
 ---
@@ -101,8 +128,9 @@ If you place a camera by hand, focal distance is the full 3D distance from camer
 
 ## Rendering
 
-**Render from a specific camera** with `daz_render_async(camera=...)` or `daz_render_with_camera_async`
-(the same render path with the camera pinned); the active viewport camera is not changed.
+**Render from a specific camera** with `daz_render(camera=...)` or `daz_render_with_camera`
+(the same render path with the camera pinned; `wait=False` returns the request id at once);
+the active viewport camera is not changed.
 
 **DOF is sensitive at short camera distances.**
 - At ~90cm subject distance, even small focal distance errors throw the face out of focus

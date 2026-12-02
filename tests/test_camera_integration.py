@@ -39,7 +39,7 @@ from daz_mcp_server.tools.camera_light import (
     daz_save_camera_preset,
     daz_set_active_camera,
 )
-from daz_mcp_server.tools.cinematic import (
+from daz_mcp_server.tools.cinematic_camera import (
     daz_animate_camera_movement,
     daz_animate_focus_pull,
     daz_create_camera_path,

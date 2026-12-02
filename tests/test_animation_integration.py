@@ -28,7 +28,7 @@ from daz_mcp_server.tools.animation import (
     daz_set_frame_range,
     daz_set_keyframe,
 )
-from daz_mcp_server.tools.cinematic import daz_sync_character_beats, daz_time_expression
+from daz_mcp_server.tools.cinematic_performance import daz_sync_character_beats, daz_time_expression
 
 
 # ---------------------------------------------------------------------------

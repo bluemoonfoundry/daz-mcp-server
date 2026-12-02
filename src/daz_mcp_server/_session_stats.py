@@ -1,0 +1,244 @@
+"""Per-session tool call statistics and the last tool error.
+
+``SessionStatsMiddleware`` wraps every tool call, so ``daz_get_performance_stats``
+and ``daz_explain_last_error`` report what actually happened in this MCP server
+process instead of placeholder data. State lives in memory and resets when the
+server restarts.
+"""
+from __future__ import annotations
+
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastmcp.server.middleware import Middleware
+
+_MAX_ARG_CHARS = 500
+_MAX_MESSAGE_CHARS = 4000
+# Most recent calls listed in the timeline; older calls still count in totals.
+_TIMELINE_CALLS = 100
+# Calls kept for the busy-time union; far more than a session makes.
+_MAX_INTERVALS = 20000
+
+_lock = threading.Lock()
+_stats: dict[str, dict[str, float]] = {}
+_last_error: dict[str, Any] | None = None  # pylint: disable=invalid-name
+# (tool, start, end, error) per call, perf_counter seconds, in completion order.
+_calls: list[tuple[str, float, float, bool]] = []
+_started_at: str | None = None  # pylint: disable=invalid-name
+
+
+# (pattern, hint) pairs matched against the last error's message, in order.
+ERROR_HINTS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"validation error|missing required argument|unexpected keyword argument", re.I),
+     "The arguments didn't match the tool's schema. Check the parameter names "
+     "and types in the tool description."),
+    (re.compile(r"cannot connect|connection refused|connecterror", re.I),
+     "DAZ Studio isn't reachable. Start it, check the DazScriptServer pane says "
+     "the server is running, and check DAZ_HOST/DAZ_PORT."),
+    (re.compile(r"authentication failed|401|unauthori[sz]ed", re.I),
+     "The API token doesn't match. Set DAZ_API_TOKEN, or check the token file "
+     "named in the error against the one in the DazScriptServer pane."),
+    (re.compile(r"timed out|timeout", re.I),
+     "The call took longer than DAZ_TIMEOUT. A script may still be running in DAZ "
+     "Studio and blocking it: wait rather than calling other tools. Long renders "
+     "and simulations should run as async jobs (daz_run_script_job, "
+     "daz_render(wait=False)) and be polled."),
+    (re.compile(r"busy|rate limit|too many|429|503", re.I),
+     "The server is busy or rate-limited. Wait a few seconds and retry, or raise "
+     "the limits in the DazScriptServer pane."),
+    (re.compile(r"ambiguous", re.I),
+     "Several nodes share that label. Pass one of the listed elementIDs or a "
+     "'Parent/Label' path instead."),
+    (re.compile(r"node not found|no node|not found in scene", re.I),
+     "No node has that label. List nodes with daz_scene_info or daz_find_nodes; "
+     "labels are case-sensitive, and an elementID or 'Parent/Label' also works."),
+    (re.compile(r"property not found|no property|morph not found", re.I),
+     "The node has no such property. Use daz_inspect_properties or "
+     "daz_search_morphs to find the exact name."),
+    (re.compile(r"syntaxerror|referenceerror|typeerror|can't find variable|"
+                r"is not a function|parse error", re.I),
+     "The DazScript failed. Check the reported line, run daz_validate_script, and "
+     "see daz_script_help for the globals and gotchas."),
+    (re.compile(r"404|not found.*route|unknown route|plugin.*too old|incompatible", re.I),
+     "The plugin may be older than this MCP server expects. daz_status shows the "
+     "plugin version; update DazScriptServer."),
+]
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _summarize_args(arguments: dict[str, Any] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for key, value in (arguments or {}).items():
+        text = repr(value)
+        out[key] = text if len(text) <= _MAX_ARG_CHARS else text[:_MAX_ARG_CHARS] + "..."
+    return out
+
+
+def record_call(tool: str, duration_ms: float, error: BaseException | None,
+                arguments: dict[str, Any] | None = None,
+                start: float | None = None) -> None:
+    """Record one finished tool call (and, on failure, the last error).
+
+    *start* is the call's ``time.perf_counter()`` start; with it the call also
+    joins the session timeline that splits wall time into tool time and time
+    spent between calls.
+    """
+    global _last_error, _started_at  # pylint: disable=global-statement
+    with _lock:
+        if start is not None:
+            if not _calls:
+                _started_at = (datetime.now(timezone.utc)
+                               - timedelta(milliseconds=duration_ms)).isoformat(
+                                   timespec="seconds")
+            if len(_calls) < _MAX_INTERVALS:
+                _calls.append((tool, start, start + duration_ms / 1000.0,
+                               error is not None))
+        entry = _stats.setdefault(
+            tool, {"calls": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0}
+        )
+        entry["calls"] += 1
+        entry["total_ms"] += duration_ms
+        entry["max_ms"] = max(entry["max_ms"], duration_ms)
+        if error is not None:
+            entry["errors"] += 1
+            message = str(error) or type(error).__name__
+            _last_error = {
+                "tool": tool,
+                "error_type": type(error).__name__,
+                "message": message[:_MAX_MESSAGE_CHARS],
+                "arguments": _summarize_args(arguments),
+                "at": _now(),
+            }
+
+
+def performance_stats() -> dict[str, Any]:
+    """Per-tool call counts, error counts and durations for this session."""
+    with _lock:
+        tools = {
+            name: {
+                "calls": int(s["calls"]),
+                "errors": int(s["errors"]),
+                "total_ms": round(s["total_ms"], 1),
+                "avg_ms": round(s["total_ms"] / s["calls"], 1) if s["calls"] else 0.0,
+                "max_ms": round(s["max_ms"], 1),
+            }
+            for name, s in sorted(_stats.items())
+        }
+        session = _session_summary()
+    return {
+        "tools": tools,
+        "total_calls": sum(t["calls"] for t in tools.values()),
+        "total_errors": sum(t["errors"] for t in tools.values()),
+        "session": session,
+    }
+
+
+def _busy_seconds(intervals: list[tuple[float, float]]) -> float:
+    """Length of the union of *intervals*, so overlapping calls count once."""
+    busy = 0.0
+    cur_start = cur_end = None
+    for start, end in sorted(intervals):
+        if cur_end is None or start > cur_end:
+            if cur_end is not None:
+                busy += cur_end - cur_start
+            cur_start, cur_end = start, end
+        else:
+            cur_end = max(cur_end, end)
+    if cur_end is not None:
+        busy += cur_end - cur_start
+    return busy
+
+
+def _session_summary() -> dict[str, Any] | None:
+    """Wall time split into tool time and between-call time; caller holds _lock."""
+    if not _calls:
+        return None
+    first = min(c[1] for c in _calls)
+    last = max(c[2] for c in _calls)
+    span = last - first
+    busy = _busy_seconds([(c[1], c[2]) for c in _calls])
+    timeline = []
+    prev_end = None
+    for tool, start, end, failed in sorted(_calls, key=lambda c: c[1]):
+        item: dict[str, Any] = {
+            "tool": tool,
+            "at_s": round(start - first, 2),
+            "ms": round((end - start) * 1000.0, 1),
+            "gap_before_s": round(max(0.0, start - prev_end), 2) if prev_end else 0.0,
+        }
+        if failed:
+            item["error"] = True
+        timeline.append(item)
+        prev_end = end if prev_end is None else max(prev_end, end)
+    return {
+        "started_at": _started_at,
+        "span_s": round(span, 2),
+        "tool_busy_s": round(busy, 2),
+        "between_calls_s": round(span - busy, 2),
+        "tool_share_pct": round(100.0 * busy / span, 1) if span > 0 else 100.0,
+        "timeline": timeline[-_TIMELINE_CALLS:],
+    }
+
+
+def last_error() -> dict[str, Any] | None:
+    """A copy of the most recent tool error, or None."""
+    with _lock:
+        return dict(_last_error) if _last_error else None
+
+
+def hints_for(message: str) -> list[str]:
+    """Hints whose pattern matches ``message``."""
+    return [hint for pattern, hint in ERROR_HINTS if pattern.search(message)]
+
+
+def reset() -> None:
+    """Clear all recorded state (tests)."""
+    global _last_error, _started_at  # pylint: disable=global-statement
+    with _lock:
+        _stats.clear()
+        _calls.clear()
+        _last_error = None
+        _started_at = None
+
+
+# Tools that read this state are not counted, so asking for stats or the last
+# error doesn't change them.
+_SELF_TOOLS = {"daz_get_performance_stats", "daz_explain_last_error"}
+
+
+class SessionStatsMiddleware(Middleware):
+    """Time every tool call and remember the last one that failed."""
+
+    async def on_call_tool(self, context, call_next):
+        name = getattr(context.message, "name", "?")
+        if name in _SELF_TOOLS:
+            return await call_next(context)
+        arguments = getattr(context.message, "arguments", None)
+        start = time.perf_counter()
+        try:
+            result = await call_next(context)
+        except Exception as exc:
+            record_call(name, (time.perf_counter() - start) * 1000.0, exc, arguments,
+                        start=start)
+            raise
+        error = None
+        if getattr(result, "is_error", False):
+            error = RuntimeError(_result_text(result))
+        record_call(name, (time.perf_counter() - start) * 1000.0, error, arguments,
+                    start=start)
+        return result
+
+
+def _result_text(result: Any) -> str:
+    parts = []
+    for block in getattr(result, "content", None) or []:
+        text = getattr(block, "text", None)
+        if text:
+            parts.append(text)
+    return "\n".join(parts) or "tool reported an error"

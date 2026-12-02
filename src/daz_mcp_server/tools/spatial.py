@@ -6,42 +6,16 @@ from typing import Any
 
 from fastmcp.exceptions import ToolError
 
+from .._annotations import READ_ONLY
 from .._mcp import mcp
-from .._client import get_daz_client, get_scene, run_dazpy
+from .._client import get_scene, run_dazpy
 from .._errors import handle_dazpy_error
 
 NODE_TYPES = ("figures", "wearables", "bones", "cameras", "lights", "props")
 
-# One round trip: every scene node's world transform plus a coarse type.
-# Follower figures (clothing, eyelashes) are parented to a DzFigure and are
+# Every node's world transform plus a coarse type, in one round trip
+# (dazpy all_node_transforms). Follower figures (clothing, eyelashes) are
 # typed "wearables" so a "figures" filter returns only the characters.
-_TYPED_TRANSFORMS_SCRIPT = """(function() {
-    function nodeType(n) {
-        if (n.inherits("DzCamera")) return "cameras";
-        if (n.inherits("DzLight")) return "lights";
-        if (n.inherits("DzBone")) return "bones";
-        if (n.inherits("DzSkeleton")) {
-            var p = n.getNodeParent();
-            return (p && p.inherits("DzFigure")) ? "wearables" : "figures";
-        }
-        return "props";
-    }
-    var result = [];
-    for (var i = 0; i < Scene.getNumNodes(); i++) {
-        var n = Scene.getNode(i);
-        var pos = n.getWSPos();
-        var rot = n.getWSRot();
-        result.push({
-            name: n.getName(),
-            label: n.getLabel(),
-            type: nodeType(n),
-            position: [pos.x, pos.y, pos.z],
-            rotation: [rot.x, rot.y, rot.z],
-            visible: n.isVisible()
-        });
-    }
-    return result;
-})();"""
 
 
 def _type_filter(include_types: list[str] | None) -> set[str] | None:
@@ -59,10 +33,10 @@ def _type_filter(include_types: list[str] | None) -> set[str] | None:
 
 def _typed_transforms() -> list[dict[str, Any]]:
     """Return every scene node's transform dict with a ``type`` key."""
-    return get_daz_client().execute(_TYPED_TRANSFORMS_SCRIPT).value or []
+    return get_scene().all_node_transforms()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_world_position(node_label: str) -> dict[str, Any]:
     """Get world-space position, local position, rotation, and scale of a node.
 
@@ -105,7 +79,7 @@ async def daz_get_world_position(node_label: str) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_bounding_box(node_label: str) -> dict[str, Any]:
     """Get the axis-aligned bounding box of a node.
 
@@ -156,7 +130,7 @@ async def daz_get_bounding_box(node_label: str) -> dict[str, Any]:
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_calculate_distance(
     node1_label: str,
     node2_label: str,
@@ -206,7 +180,7 @@ async def daz_calculate_distance(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_spatial_relationship(
     node1_label: str,
     node2_label: str,
@@ -298,7 +272,7 @@ async def daz_get_spatial_relationship(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_check_overlap(
     node1_label: str,
     node2_label: str,
@@ -382,7 +356,7 @@ async def daz_check_overlap(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_scene_layout(
     include_types: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -398,11 +372,6 @@ async def daz_get_scene_layout(
 
     Returns:
         Dict with nodes (list of {label, type, position, bounds?}) and count.
-
-    Example:
-        daz_get_scene_layout()                              # everything
-        daz_get_scene_layout(["figures", "cameras"])        # characters + cameras only
-        daz_get_scene_layout(["lights"])                    # just lights
     """
     wanted = _type_filter(include_types)
 
@@ -429,7 +398,7 @@ async def daz_get_scene_layout(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_find_nearby_nodes(
     node_label: str,
     radius: float = 100.0,
@@ -450,10 +419,6 @@ async def daz_find_nearby_nodes(
     Returns:
         Dict with center_node, radius, nearby_nodes (list of {label, type, distance, direction}),
         and count.
-
-    Example:
-        daz_find_nearby_nodes("Genesis 9", radius=150)           # everything within 1.5 m
-        daz_find_nearby_nodes("Chair", radius=80, include_types=["figures"])  # people near chair
     """
     wanted = _type_filter(include_types)
 

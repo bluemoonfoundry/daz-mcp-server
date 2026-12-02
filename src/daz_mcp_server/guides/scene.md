@@ -31,7 +31,15 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_save_wearable_preset`: Save a figure plus everything fit/parented to it as a
   Wearable(s) Preset — headless-*ish* equivalent of File > Save As > Wearable(s) Preset,
   driven via Windows UI Automation since the script API reproducibly fails (Windows-only,
-  requires `pywinauto`; see daz://guide/dazscript's "Wearable Preset" section).
+  requires `pywinauto`; see daz://guide/dazscript's "Wearable Preset" section). For repeated
+  re-saves pass `overwrite=True`; `include_pose=True` (with the default
+  `pose_selection="modified"`) keeps only the pose values that differ from default, such as
+  a heel pose that belongs with shoes.
+- `daz_save_modifier_asset`: Save named morphs of a node (e.g. one made with
+  `daz_load_morph_pro` on clothing) as Modifier Assets (`Morphs/<vendor>/<product>/*.dsf`)
+  so they load with the item everywhere. Drives the Modifier Asset(s) dialog with UI
+  Automation *and keyboard*: Windows-only, unlocked desktop, Studio comes to the
+  foreground briefly. The node must be backed by a saved asset (`daz_save_prop_asset`).
 
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.
@@ -46,6 +54,7 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_save_scene`, `daz_save_scene_copy`: Save current or copy scene.
 - `daz_get_selected_nodes`: Query current DAZ Studio selection.
 - `daz_delete_node`: Remove a node from the scene.
+- `daz_undo(steps, redo)`: Step DAZ Studio's undo stack back (or forward) and report the captions it stepped over; `steps=0` only reads the stack. One tool call may leave several undo steps or none, so check `undone` and `next_undo`. For rollback over many changes, use `daz_save_scene_state` / `daz_restore_scene_state`.
 
 ## Strand-Based Hair
 - `daz_create_strand_hair(target_node_label)`: Creates a native Strand-Based Hair node

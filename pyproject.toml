@@ -11,7 +11,7 @@ authors = [
 dependencies = [
     "fastmcp>=3.0",
     "httpx>=0.27",
-    "dazpy>=2.17.0",
+    "dazpy>=2.18.0",
     "pywinauto>=0.6.9; platform_system == 'Windows'",
 ]
 
@@ -46,11 +46,12 @@ exclude = [
 packages = ["src/daz_mcp_server"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-m 'not slow'"
 markers = [
-    "integration: tests that require a running DAZ Studio instance (skipped automatically if not reachable)",
+    "integration: tests that change a running DAZ Studio scene (skipped unless DAZ_LIVE_TESTS=1)",
     "slow: tests that trigger actual renders (time-consuming — excluded by default, run with -m slow)",
     "two_figures: tests that require at least 2 figures loaded in the scene",
 ]
@@ -81,9 +82,9 @@ disable = ["broad-exception-caught", "too-many-arguments", "too-many-positional-
 
 # redefined-outer-name and unused-argument are NOT disabled here. In tests/ they
 # are overwhelmingly the standard pytest-fixture-as-parameter idiom (e.g. every
-# test taking `live_client`), but in src/ a handful of hits are real -- e.g.
-# daz_browse_category's `sort_by` parameter is accepted but never passed through
-# to the underlying call. Blanket-disabling repo-wide would hide those. See
+# test taking `live_client`), but in src/ a handful of hits have been real -- e.g.
+# daz_browse_category once accepted `sort_by` and never applied it (fixed in
+# a4m.17). Blanket-disabling repo-wide would hide those. See
 # pylint.yml, which scopes the two test-idiom disables to tests/ only.
 # daz-mcp-server-r13 audited every src/ unused-argument hit: all were real,
 # already fixed or tracked as their own bugs (daz-mcp-server-skr, -i2l).

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+import sys
+import traceback
+from typing import Callable, TypeVar
 
 from fastmcp.exceptions import ToolError
 
@@ -10,13 +13,21 @@ import dazpy.exceptions as daz_exc
 from ._client import DAZ_TIMEOUT, TOKEN_FILE
 from ._compat import incompatible_note
 
+_T = TypeVar("_T")
+
 
 def handle_dazpy_error(exc: Exception) -> None:
-    """Re-raise a dazpy exception as a ToolError with a helpful message.
+    """Re-raise *exc* as a ToolError with a helpful message.
 
     Call this inside an except block:  handle_dazpy_error(exc)
-    The function always raises; it never returns normally.
+    The function always raises; it never returns normally. A ToolError passes
+    through unchanged. dazpy exceptions get specific messages; anything else
+    (a KeyError or ValueError from a tool body, say) becomes
+    ``ToolError("<Type>: <message>")`` with its traceback logged to stderr, so
+    the model sees an actionable message instead of a generic internal error.
     """
+    if isinstance(exc, ToolError):
+        raise exc
     if isinstance(exc, daz_exc.ConnectionError):
         raise ToolError(
             "Cannot connect to DAZ Studio. Ensure DAZ Studio is running with "
@@ -24,8 +35,12 @@ def handle_dazpy_error(exc: Exception) -> None:
         ) from exc
     if isinstance(exc, daz_exc.TimeoutError):
         raise ToolError(
-            f"Request timed out after {DAZ_TIMEOUT}s. "
-            "Increase the timeout by setting the DAZ_TIMEOUT environment variable."
+            f"No answer from DAZ Studio within {DAZ_TIMEOUT:g}s. If this call ran a "
+            "script, it may still be running in DAZ Studio (or waiting on a dialog "
+            "there), and Studio answers nothing else until it finishes. Don't retry "
+            "with other DAZ tools: wait, and check daz_status (its script_running_ms "
+            "shows a script still running) if you have it. Run long work as a job "
+            "(daz_submit_script, daz_run_script_job), or raise DAZ_TIMEOUT."
         ) from exc
     if isinstance(exc, daz_exc.AuthenticationError):
         source = (
@@ -34,15 +49,54 @@ def handle_dazpy_error(exc: Exception) -> None:
         raise ToolError(
             f"Authentication failed. Verify the API token in: {source}"
         ) from exc
-    if isinstance(exc, daz_exc.NodeNotFoundError):
+    if isinstance(exc, (daz_exc.NodeNotFoundError, daz_exc.AmbiguousNodeError,
+                        daz_exc.PropertyNotFoundError)):
         raise ToolError(str(exc)) from exc
     if isinstance(exc, daz_exc.DazBusyError):
         raise ToolError(
-            f"DAZ Studio is busy ({exc.reason}). Try again in a few seconds."
+            f"DAZ Studio is busy: {exc.reason}. Wait a few seconds and retry; other "
+            "DAZ tools get the same answer until Studio is free."
         ) from exc
     if isinstance(exc, (daz_exc.ScriptRuntimeError, daz_exc.ScriptSyntaxError)):
         raise ToolError(exc.diagnostic) from exc
     if isinstance(exc, daz_exc.ServerResponseError):
+        if exc.error_code == "IDEMPOTENCY_KEY_IN_FLIGHT":
+            raise ToolError(
+                "A submission with this idempotency_key is still being processed. "
+                "Retry in a few seconds with the same key and arguments to get its "
+                "request_id."
+            ) from exc
+        if exc.error_code == "IDEMPOTENCY_KEY_REUSED":
+            raise ToolError(
+                "This idempotency_key was already used with different arguments. "
+                "Use a new key for a different job, or resend the original arguments "
+                "to get the original request_id."
+            ) from exc
+        message = str(exc)
+        detail = getattr(exc, "detail", None)
+        if detail and str(detail) not in message:
+            message = f"{message}: {detail}"  # e.g. "bone not found: rHand"
         note = incompatible_note() if exc.status_code == 404 else None
-        raise ToolError(f"{exc}\n{note}" if note else str(exc)) from exc
-    raise exc
+        raise ToolError(f"{message}\n{note}" if note else message) from exc
+    if isinstance(exc, daz_exc.DazError):
+        raise ToolError(str(exc) or type(exc).__name__) from exc
+    # stdout carries the MCP stdio protocol; diagnostics go to stderr only.
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    message = str(exc)
+    raise ToolError(
+        f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+    ) from exc
+
+
+async def run_tool(fn: Callable[[], _T]) -> _T:
+    """Run a synchronous dazpy tool body off the event loop, mapping dazpy
+    exceptions to ToolError (a ToolError raised by *fn* passes through)."""
+    from ._client import run_dazpy  # pylint: disable=import-outside-toplevel
+
+    try:
+        return await run_dazpy(fn)
+    except ToolError:
+        raise
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(e)
+        raise  # unreachable: handle_dazpy_error always raises

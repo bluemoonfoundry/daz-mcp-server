@@ -5,10 +5,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.17.0 or later.
+Requires dazpy 2.18.0 or later, for the new primitives these tools use
+(node references, property search, material, keyframe and pose helpers) and
+2.18.0's dForce fix.
+
+### Changed
+
+- `DAZ_TIMEOUT` now defaults to 45 s, above the plugin's 30 s main-thread queue
+  timeout, so a call stuck behind a running script gets the plugin's
+  `STUDIO_BUSY` answer instead of a bare timeout. The timeout error now says
+  the script may still be running in DAZ Studio (or waiting on a dialog) and
+  to wait rather than retry with other tools; the busy error says other tools
+  will get the same answer. In a live session a model lost 220 s retrying
+  other tools behind one stuck script. (daz-mcp-server-zpb)
+- `daz_preview` (and every tool that waits for a render or job through
+  `daz_wait_for_request`) checks after 0.1 s, doubling up to the old interval,
+  instead of a flat 2-5 s. A 0.3 s viewport preview took 2.3-4.3 s; ten
+  previews in one posing session wasted about 32 s. (daz-mcp-server-hd6)
+- `daz_execute` gotcha 6 and a `daz_studio` guide section: on Genesis figures
+  every bone-rotation `setValue()` costs about 10 ms (corrective morphs), so
+  trial-and-error pose solvers freeze Studio for 20 s to minutes; compute the
+  angles in JS and set each rotation once.
 
 ### Added
 
+- `daz_get_performance_stats` is now in the compact profile and reports where a
+  session's time went: a `session` block with `span_s`, `tool_busy_s`,
+  `between_calls_s`, `tool_share_pct` and a per-call `timeline` (with the gap
+  before each call). `reset=true` returns the stats and clears them, so one
+  task can be timed on its own.
+
+- `daz_save_wearable_preset` can re-save a preset repeatedly, as a product
+  workflow needs: `overwrite=True` answers Studio's "File Already Exists"
+  prompt (an existing file is refused without it, before any dialog opens);
+  `include_pose=True` ticks the Pose tab's "Include Pose Settings in Preset"
+  with `pose_selection="modified"` (Check Only > Check All Modified Only:
+  only what differs from default, e.g. a heel pose) or `"all"`; and
+  `include_simulation_data` / `compress` are set on every save. It refuses on
+  DAZ Studio 4 and cancels the dialog on any failure. Verified live on DS 6.26
+  with a figure in posed high heels: 16 pose entries saved (4,412 with
+  `"all"`), three overwrite re-saves in a row, and loading the preset onto
+  the reset figure restores the heels and the foot pose.
+- `daz_save_modifier_asset` (`content` domain, Windows only): saves named
+  morphs of a node as Content-Library Modifier Assets (`.dsf`), so they load
+  with the item in every scene. Studio's script API writes nothing for this
+  (Bug-Katalog #37), so it drives the Modifier Asset(s) dialog by UI
+  Automation and keyboard, checks the morph names first, cancels the dialog
+  on any failure and verifies the written files. Harvested from the
+  BlackByteDE fork (6728ebb) and fixed for DS 6.26, where the dialog's tree
+  reports only the rows on screen (rows are now reached by walking the tree
+  with the keyboard) and the Asset Directory field ignores arrow keys (now
+  picked from its menu button). DAZ Studio 6 only: refuses on DS4, whose
+  Qt 4 dialogs UI Automation cannot drive. Verified live on DS 6.26 with a
+  100-morph outfit. Expert now lists 171 tools.
+- MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
+  `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
+  the tools to use and a scene recipe skeleton built from its arguments
+  (validated against the recipe schema in the tests). Restricted profiles now
+  re-enable prompts along with resources.
+- `daz_sample_figure_frames(frames, figure, bones, surfaces)` (`animation`
+  domain): evaluates a figure at up to 200 frames in one native call
+  (`/geometry/frames`) and returns per frame the world bounding box, the
+  lowest point and any requested bone positions, so an agent can check an
+  animation (feet through the floor, a hand reaching a target) without
+  rendering. Expert now lists 170 tools.
+- `daz_status` adds `capabilities`: a summary of the server's
+  `GET /capabilities` (Studio version, enabled features, limits, render
+  engines, companion plugins, artifact folders, route counts). `null` with a
+  note on plugins that predate the route.
+- `daz_undo(steps=1, redo=False)` (desktop profile and up, `scene` domain):
+  steps DAZ Studio's undo stack back or forward up to 50 steps and returns
+  the captions it stepped over plus what Edit > Undo / Redo would show next;
+  `steps=0` only reports the stack. Expert now lists 169 tools.
 - **`desktop` tool profile** (`DAZ_MCP_PROFILE=desktop`) for Claude Desktop and
   other clients that cannot write files on the DAZ Studio machine. The compact
   job tools need a `.dsa` file that already exists there, so in Claude Desktop
@@ -26,8 +94,372 @@ Requires dazpy 2.17.0 or later.
   (`daz://recipe/schema/1` still serves v1). `find` uses the content browser
   when `DAZ_BROWSER_URL` is set and reachable, otherwise Studio's search.
 
+- Optional `idempotency_key` on the job and render submission tools
+  (`daz_run_script_job`, `daz_submit_script`, `daz_execute_file_async`,
+  `daz_render_async`, `daz_render_with_camera_async`,
+  `daz_batch_render_cameras_async`, `daz_render_batch`,
+  `daz_render_animation_async`). MCP clients retry tool calls that time out;
+  resubmitting with the same key and arguments returns the original request
+  instead of queuing a second render or job. A key still being processed or
+  reused with different arguments gives a clear error.
+
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
+- MCP tool annotations on every tool (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so clients can auto-approve reads and
+  warn before destructive calls. Four categories (`_annotations.py`): 55
+  read-only, 43 edit, 36 create and 28 destructive tools (deleting, replacing
+  the scene, overwriting files, irreversible conversions, arbitrary
+  DazScript).
+
+- Tool domains for the restricted profiles: `DAZ_MCP_PROFILE=desktop,render`
+  adds just the render tools. Domains: `scene`, `figure`, `camera`, `render`,
+  `animation`, `cinematic`, `materials`, `wardrobe`, `content`, `scripting`.
+  `compact,render` costs about 10k tokens of tool descriptions; `expert`
+  about 65k.
+- `scripts/profile_budget.py` prints each profile's tool-list size, and
+  `tests/test_profile_budget.py` holds the context budgets CI enforces.
+
+- Rigging tools (Bug-Katalog #30, from fork commit 31475bb):
+  `daz_create_child_bone` adds a bone under an existing bone of a figure, and
+  `daz_set_skin_weights` writes dense or sparse per-vertex weights for one or
+  more bones. Both re-normalize the skin binding, without which Studio ignores
+  weights added at runtime.
+- Geometry shell tools (Bug-Katalog #31/#35, from fork commits e8767d2 and
+  b275241), in the new `tools/shell.py`: `daz_create_geometry_shell` (clicks
+  Studio's confirmation dialog through Windows UI Automation by default),
+  `daz_list_geometry_shells`, and `daz_get_shell_visibility` /
+  `daz_set_shell_visibility` to show or hide a shell's face groups, the only
+  per-face-group visibility scripts can reach.
+
+### Changed
+
+- The per-tool reference moved out of the README (which drops from about
+  3,750 to 715 lines) into `docs/tools.md`, generated from the registered
+  tools by `scripts/gen_tool_docs.py`: parameters with types and defaults,
+  annotations, profiles and the full description. `tests/test_tool_docs.py`
+  fails when it is stale.
+- The sync and async render tools are merged: `daz_render`,
+  `daz_render_with_camera`, `daz_batch_render_cameras` and
+  `daz_render_animation` take `wait` (default `true`, the old behavior;
+  `false` returns the request id at once, as the `*_async` tools did) and the
+  async tools' options (`width`/`height`, `engine`, `iray_samples`,
+  `idempotency_key`, and `camera` on `daz_render`). `daz_execute` takes
+  `script_file` to run a file instead of inline `script`. Batch renders name
+  files `<base>_<camera>.png` with non-alphanumeric characters replaced by
+  `_` in both modes (the async batch used the raw label). The four
+  cinematic descriptions over 3k characters (`daz_create_scene`,
+  `daz_create_storyboard`, `daz_plan_shot`, `daz_sync_character_beats`)
+  are shorter; the expert tool list drops by about 10k characters.
+- `daz_run_dforce_simulation` and `daz_recipe_render` no longer block inside
+  one long dazpy call. They submit async jobs and wait for them with MCP
+  progress notifications, up to `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300 s).
+  A simulation still running after that returns an error naming its request
+  id (as the render tools do); the result now also carries `request_id`.
+  `daz_recipe_render` returns each shot with a `status`; shots still
+  rendering come back with `done: false`, `pending` request ids and a hint
+  to collect them with `daz_observe_job`, and a failed shot is reported on
+  that shot instead of failing the whole call.
+- `tools/cinematic.py` (23 tools, 2.7k lines) is split into
+  `tools/cinematic_camera.py`, `cinematic_performance.py`, `cinematic_look.py`
+  and `node_config.py`. Tool names and the `cinematic` domain are unchanged;
+  code importing `daz_mcp_server.tools.cinematic` should import from the new
+  modules or from `daz_mcp_server.server`, which re-exports every tool
+  (it now includes the workflow and recipe tools too).
+- The recipe guide and the recipe tools' v2 help explain how the compact
+  profile finds assets: a `find` reference plus `daz_recipe_validate`, whose
+  `ambiguous_asset` error lists the candidates to pin.
+- `daz://profiles` lists the compact and desktop tools from their registered
+  tags instead of a hand-kept count.
+- The original implementation plan and async design doc moved to
+  `docs/archive/`; the DazScript type definitions moved to
+  `docs/reference/daz_script_spec.d.ts`.
+- The `Example:` sections of the expert tools' descriptions moved to the
+  new `daz://guide/tool_examples` guide, and `daz_load_morph_pro`'s
+  description is shorter. The expert tool list drops from about 77k to
+  65k tokens.
+
+- `daz_fetch_artifact` downloads through the server's `/artifacts` route
+  instead of reading the path from the MCP host's disk, so it works when the
+  MCP server runs on another machine, and it honours the server's allowed
+  artifact folders. It also accepts an `artifact_id`, fetches render outputs,
+  takes `thumbnail=<px>` for a scaled PNG preview, and refuses files over
+  20 MB (suggesting a thumbnail). With a plugin that has no `/artifacts`
+  route it still reads the file locally.
+- `daz_set_emotion`, `daz_set_body_language` and `daz_direct_gaze` are built
+  on dazpy primitives and send no DazScript of their own. The registered
+  `vangard-set-emotion` script is removed.
+- `daz_set_emotion` uses the figure's stock full-face expression controller
+  (Genesis 9 `facs_ctrl_Happy`, Genesis 8 `eCTRLHappy_HD`, ...) when it has
+  one, otherwise the per-feature dials, and resets the other emotions' face
+  controllers first so expressions don't stack. `neutral` clears them. The
+  result adds `body_not_found`.
+- `daz_direct_gaze` with `direction="character"` aims at the target figure's
+  head instead of its root (feet). The result adds `requested`, and
+  `applied` now reports the rotation the head kept after its joint limits.
+- Node tools use dazpy and accept an elementID or `Parent/Label` path
+  anywhere a node label is taken. An ambiguous label is an error that lists
+  the candidates' elementIDs. Covered: `daz_get_node`, `daz_find_nodes`,
+  `daz_set_property`, `daz_delete_node`, `daz_set_parent`, `daz_set_morph`,
+  `daz_list_morphs`, `daz_search_morphs`, `daz_get_node_hierarchy` and the
+  material and keyframe tools.
+  - `daz_get_node` also returns modifier-stack properties (morph dials). The
+    old script meant to, but its dedupe kept only one, because every morph
+    channel is named `Value`.
+  - Property and morph names match case-insensitively.
+  - `daz_set_parent(node, "Scene")` un-parents the node. It used to fail with
+    "Node not found: Scene".
+- `daz_scene_info`, `daz_load_file(merge=False)` and the checkpoint tools use
+  dazpy.
+  - Replace-mode load clears the scene and then merges, so Studio's "save
+    changes?" prompt can't block the server.
+  - `daz_save_scene_state`/`daz_restore_scene_state` use `DazSceneState`.
+    They now restore bone rotations and fit-to targets too, check each
+    figure after restoring, and report `skipped` and `complete`. `restored`
+    lists internal node names.
+- The material tools use dazpy. A missing-zone error lists the available
+  zones, and `daz_set_material_property` reports the value Studio kept.
+- `daz_batch_set_properties`, `daz_inspect_properties`,
+  `daz_get_property_metadata`, `daz_validate_scene` and
+  `daz_auto_improve_scene` use dazpy. Batch set is still one Studio call.
+  `is_animatable` is now right (it was always `false`: the old scripts
+  called a non-existent `isAnimatable()`).
+- `daz_validate_scene` takes lighting and framing from dazpy's
+  `DazScene.check`. Changes:
+  - It no longer reports collisions between a figure and its own eyelashes,
+    tear or mouth (it now checks top-level figures only).
+  - It no longer misreads the environment from `Scene.getNode(1)`.
+  - Issue types for lighting/framing are dazpy check codes (`no_light`,
+    `subject_out_of_frame`, ...) and the raw findings are in `findings`.
+  - `summary.environment_lighting` is replaced by `summary.lit`.
+  - `daz_auto_improve_scene` now adds the missing light. It looked for an
+    issue type validate never emitted.
+- `daz_look_at_point`, `daz_look_at_character`, `daz_reach_toward` and
+  `daz_reset_pose` use dazpy (`DazSkeleton.look_at`, `hand_to_target`,
+  `set_bone_rotations`).
+  - Look-at aims in each bone's own frame. It used to turn heads down when
+    the target was up, ignore the figure's facing, and push Genesis 8/9
+    eyes (oriented 180° about Z) the wrong way. Genesis 9's upper chest is
+    `spine4`, not `spine3`.
+  - Results add `rotations` (the angles each bone kept). `rotatedBones`
+    lists internal bone names.
+  - `daz_reach_toward` reports `converged`, `finalError` and `iterations`
+    instead of `targetDistance`.
+- The camera and light tools use dazpy: set active camera, orbit, frame,
+  camera presets, list/create lights and cameras, lighting presets, mood
+  and time of day.
+  - `daz_set_active_camera` also accepts Studio's built-in view cameras
+    ("Perspective View", ...).
+  - `daz_set_mood_lighting` and `daz_apply_time_of_day` now set the light
+    color. They wrote to a "Diffuse Color" property that Studio lights
+    don't have.
+  - `daz_apply_lighting_preset` sets Scene Only on the real environment
+    node (on Studio 4 and 6) instead of on whatever node was second in the
+    scene. When no environment node exists yet, it says so.
+- The sync render tools (`daz_render`, `daz_render_with_camera`,
+  `daz_batch_render_cameras`, `daz_render_animation`) submit through
+  dazpy's `/render` and `/render/animation` endpoints, wait for the
+  request, and return `request_id` and `result`. A camera render switches
+  the viewport back to its previous camera afterwards.
+  `daz_render_animation_async` moves to `/render/animation` too. Settings
+  tools use `DazRenderSettings`.
+  - `daz_set_render_quality` applies dazpy's quality presets (for example,
+    "good" is 1500 samples, not 2000). It also sets Max Time and the
+    Rendering Quality toggle. The old script wrote a "Render Quality"
+    property that doesn't exist.
+  - `daz_get_render_settings` returns `engineState` (dazpy's verified
+    engine readback) and drops `aspectRatio`/`aspectWidth`/`aspectHeight`/
+    `renderType`.
+- The animation render tools default to the scene's animation range in
+  frames. The old script read DzTime ticks as frame numbers, so a default
+  range meant thousands of renders.
+- Wardrobe tools on dazpy: `daz_list_fitted_items`, `daz_fit_clothing`,
+  `daz_unfit_item`, `daz_get_figure_info`, `daz_set_subdivision`,
+  `daz_run_dforce_simulation`, `daz_export_fbx` and `daz_export_obj`.
+  - `daz_set_subdivision` sets the mesh's View SubD Level. It always failed
+    on Genesis 8/9: it searched the figure for a "SubDivision Level"
+    property, but the level lives on the mesh shape. The result adds
+    `render_level`.
+  - `daz_run_dforce_simulation(node_label)` simulates only that node. It
+    used to just select the node and simulate the whole scene.
+  - Export errors (missing exporter, write failure) are now reported.
+    `exported_nodes` is `["(whole scene)"]` when no nodes are named.
+- The dForce and Transfer Utility tools use dazpy:
+  `daz_add_dforce_dynamic_surface`, `daz_get/set_dforce_influence_weights`,
+  `daz_set_dforce_property`, `daz_get/set_dforce_surface_property(ies)`,
+  `daz_bake_simulation` and `daz_run_transfer_utility`.
+  - `daz_bake_simulation` now works: it freezes the node's dForce modifiers,
+    or every one in the scene. It always failed before, because it called
+    bake methods `DzSimulationMgr` doesn't have. The result reports
+    `method: "freeze"` and `modifiers_frozen`.
+- `daz_export_node_config` / `daz_import_node_config` use dazpy. Import
+  applies the whole file in one Studio call.
+- `daz_time_expression` and `daz_sync_character_beats` key the stock
+  full-face controller (or the feature dials) and the body bones on dazpy.
+  This fixes three bugs: frames were used as DzTime ticks, body bones were
+  never found (they were looked up only among the figure's direct
+  children; daz-mcp-server-onf), and expression names missed stock
+  Genesis 8/9 controls. Results add `bodyNotFound`.
+- `daz_animate_light`, `daz_create_light_sequence`,
+  `daz_set_scene_atmosphere` and `daz_apply_visual_style` use dazpy (new
+  module `_cinematic_lighting.py`). Fixes:
+  - Light keys land on real frames; they used DzTime ticks.
+  - `color-cycle` now animates the light's Color. It keyed "Color/Red"
+    etc., which don't exist, and silently fell back to flux.
+  - Atmosphere and visual style set the real environment node instead of
+    `Scene.getNode(1)`. Without an environment node they say so instead
+    of failing silently.
+  - The environment mode names are corrected: 0 Dome and Scene, 1 Dome
+    Only, 2 Sun-Sky Only, 3 Scene Only.
+  - Visual-style lights are aimed with `aimAt`.
+- `daz_arrange_characters` and `daz_create_character_path` use dazpy (new
+  module `_cinematic_staging.py`).
+  - Arranging places every character in one batched call.
+  - `facing="camera"` now turns characters toward the active viewport
+    camera; it used to just set rotation 0.
+  - Paths key real frames; they used DzTime ticks.
+- `daz_animate_conversation` uses dazpy.
+  - The speaker's emotion uses the shared emotion definitions, so stock
+    Genesis 8/9 face controllers resolve.
+  - The listener's neck and head turn toward the speaker's head through
+    `DazSkeleton.look_at`, keyed at the beat's start and end frames. The
+    old script keyed DzTime ticks and aimed with world angles.
+- `daz_interactive_pose` stages pairs with dazpy interaction recipes:
+  face-each-other, hug, handshake, and shoulder-arm (a touch recipe). The
+  hand/foot targets are solved per figure generation. The old script
+  hard-coded Genesis 8 arm bones (`rShldrBend`, ...), so its arm poses did
+  nothing on Genesis 9. The result adds `alignment` (each limb target's
+  convergence).
+- `daz_choreograph_action` places the pair facing each other at the
+  action's spacing through dazpy's batched staging.
+- `daz_create_scene` builds its blocking and lights with dazpy, so no
+  cinematic tool sends DazScript any more.
+  - Template lights are reused by label instead of duplicated each run.
+  - A missing character is skipped and reported; it used to stop the
+    template.
+  - The first `actions` entry is now `Scene type: <type>`.
+- `daz_list_categories`, `daz_browse_category`, `daz_save_prop_asset`,
+  `daz_load_morph_pro` and `daz_list_strand_hair_nodes` use dazpy.
+- `daz_create_strand_hair(auto_confirm=True)` clicks Studio's "Create New
+  Strand-Based Hair" dialog through Windows UI Automation, waits, and
+  returns the finished result. It needs `pywinauto` on the DAZ Studio
+  machine. The default (`auto_confirm=False`) still returns a `request_id`
+  for a human to confirm. The dialog driver is ported from the blackbyte
+  fork, commit 2ba9a37.
+- Five tools stay on registered scripts on purpose, with a code comment
+  saying why:
+  - `daz_save_wearable_preset` and `daz_create_strand_hair` open Studio
+    dialogs.
+  - `daz_erc_freeze` needs an ERC editing API dazpy doesn't have.
+  - `daz_find_actions` searches DzActionMgr, which dazpy doesn't cover.
+  - `daz_load_file` for OBJ uses the silent unit-scale importer.
+  `daz_execute`, `daz_execute_file(_async)` and `daz_validate_script` run
+  your own script by design.
+- `daz_get_animation_info` and the spatial tools (`daz_get_scene_layout`,
+  `daz_find_nearby`) no longer send inline DazScript; they use dazpy's
+  `time_step()` and typed `all_node_transforms()`.
+- 102 registered scripts are removed (107 to 5), and a unit test fails if any
+  registered script is no longer called by a tool.
+
+### Deprecated
+
+- `daz_render_async`, `daz_render_with_camera_async`,
+  `daz_batch_render_cameras_async` and `daz_render_animation_async`: use the
+  tool without `_async` with `wait=False`. `daz_execute_file`: use
+  `daz_execute(script_file=...)`. `daz_execute_file_async`: use
+  `daz_run_script_job`. They still work, with one-line descriptions, and will
+  be removed in 0.12.0.
+
+### Removed
+
+- The macro tools `daz_start_recording`, `daz_stop_recording`,
+  `daz_list_macros` and `daz_replay_macro`. They never recorded anything:
+  every macro was empty, and replay returned `success: true` without doing
+  anything. Also `daz_suggest_next_action`, which only checked for a figure,
+  a light and a camera; `daz_validate_scene` checks more.
+- **BREAKING:** `daz_submit_job`. It ran the same file job as
+  `daz_run_script_job`, which is now the only file-job tool in the compact
+  profile (nine tools). Use `daz_run_script_job(script_file, parameters,
+  report_file)`, or `daz_execute_file_async` in the expert profile. `expert`
+  now lists 168 tools (with `daz_preview` and the rigging and geometry shell
+  tools).
+
 ### Fixed
 
+- `daz_create_geometry_shell` and `daz_create_strand_hair` (with
+  `auto_confirm`) failed on DAZ Studio 4 and left Studio's modal "Create
+  New ..." dialog open, blocking Studio until someone cancelled it: DS4's
+  Qt 4 exposes no buttons to UI Automation. They now post Enter to the
+  dialog on DS4 (the Accept button is still invoked directly on DS6), wait
+  for Studio to finish building the node, and close the dialog (Cancel) on
+  any failure instead of leaving it open. Verified live on DS4 4.24.
+- `daz_set_skin_weights` wrote weights that did not stick: Studio's
+  `checkAndNormalize()` diluted them (a weight of 1.0 read back as 0.03-0.29
+  on DS4 4.24, so the mesh barely followed the bone). The script now keeps
+  the requested weights at each touched vertex and scales the other bones'
+  weights to fill the remainder, applying all bones of a call together.
+  Verified live on DS4 4.24 and DS6 6.26: weights read back exactly, totals
+  are 1 and the vertices follow a rotated bone.
+- Server errors keep the server's `detail`: a bad request now reads
+  "A field in the request has an invalid value: bone not found: rHand"
+  instead of only the generic first half.
+- `daz_run_dforce_simulation` reported every simulation as "dForce
+  simulation failed: [object Object]", including successful ones (dazpy 2.17
+  reads the `DzError` that `simulate()` returns as an error whenever it is
+  set). Fixed in dazpy 2.18.0, which this release requires: success is
+  reported as success, a failure carries Studio's message and code, and a
+  whole-scene run with no dForce-enabled node says so.
+- A tool that fails with an exception that isn't from dazpy (a `KeyError` or
+  `ValueError` in the tool body, say) now returns a tool error naming the
+  exception type and message, with the traceback on stderr, instead of a
+  generic internal error.
+- `daz://recipe/schema/{version}` with a non-numeric or unknown version
+  returns a resource error naming the supported versions instead of an
+  unhandled `ValueError`.
+- `daz_browse_category` applies `sort_by`: `name` (case-insensitive, the
+  default) or `path`. It used to accept the parameter and ignore it.
+- `daz_create_camera_path` applies `easing` (linear, smooth, ease-in,
+  ease-out) to the camera's position and rotation keys. It used to validate
+  the value and then ignore it.
+- One dazpy configuration and lifecycle. The sync client (scene tools) and
+  the async client (jobs, renders) now take the same host, port, timeout and
+  token handling; the sync client is closed when the server shuts down; and
+  sync dazpy calls run one at a time, since its `requests.Session` is not
+  thread-safe (concurrent scene tools previously shared it across worker
+  threads).
+- Camera renders (`daz_render_with_camera`, `daz_batch_render_cameras`,
+  `daz_preview`) reject an unknown camera, listing the scene's cameras.
+  `/render` silently rendered from the current camera instead.
+- `daz_observe_job(action="result")` and `daz_get_request_result` waited up
+  to an hour by default, longer than most MCP clients let a tool call run, so
+  the client killed the call while the job kept going. They now wait 25 s by
+  default and return a job that is still running with `done: false` and a
+  `hint` to call again. The synchronous render tools wait up to
+  `DAZ_MCP_SYNC_WAIT_SECONDS` (default 300) and then raise an error that names
+  the still-running request, instead of a bare timeout. After such a timeout,
+  a camera render no longer switches the viewport camera while the render is
+  still running.
+- Tools that wait for a job (`daz_observe_job`, `daz_get_request_result`, the
+  synchronous render tools, `daz_create_strand_hair`) send MCP progress
+  notifications: a percentage for animation renders and Studio 6 report-file
+  jobs, otherwise the seconds waited, with the job's state, phase and queue
+  position in the message.
+- Live integration tests are opt-in. They ran whenever DAZ Studio answered
+  on port 18811, so a plain `pytest tests/` changed or cleared the open scene.
+  They now run only with `DAZ_LIVE_TESTS=1`, connect to `DAZ_HOST:DAZ_PORT`
+  instead of a hard-coded `localhost:18811`, and `integration_test.py`
+  requires the same opt-in. `test_compat.py` no longer fails when `DAZ_PORT`
+  is set.
+- `daz_get_performance_stats` always returned `{}`, because nothing counted
+  calls. A middleware now records every tool call, and the tool returns
+  per-tool `calls`, `errors`, `total_ms`, `avg_ms` and `max_ms`.
+- `daz_explain_last_error` returned the same fixed list every time. It now
+  returns the session's most recent tool error (`tool`, `error_type`,
+  `message`, `arguments`, `at`) and the fixes for that kind of error.
 - **`daz_execute`'s `args` did not exist in the script.** The tool documented
   its `args` as an `args` variable, but the plugin passes arguments only through
   `getArguments()[0]`, so any script reading `args` failed with
@@ -37,9 +469,32 @@ Requires dazpy 2.17.0 or later.
   `return` is a syntax error (wrap the script in an IIFE or end with an
   expression), and `daz_execute_file` says a file reads `getArguments()[0]`.
 
+- `daz_set_emotion` did almost nothing on stock Genesis 8 and 9: its morph
+  names matched no dial on either figure, and its body adjustment never found
+  `chestUpper`, which only looked at the figure's direct children
+  (daz-mcp-server-3oq).
+- `daz_set_body_language` posture bones (`lShldr`, `chestUpper`, ...) are
+  matched per figure generation, so postures apply on Genesis 8 and 9
+  (daz-mcp-server-7w8).
+- `daz_direct_gaze` with `direction="camera"` always failed:
+  `Scene.getActiveCamera` doesn't exist. It now uses the active viewport
+  camera, including Studio's built-in Perspective View. The neck fallback
+  also finds Genesis 9's `neck2` (daz-mcp-server-w88).
+- The keyframe tools (`daz_set_keyframe`, `daz_get_keyframes`,
+  `daz_remove_keyframe`, `daz_clear_animation`) used the frame number as a
+  DzTime tick count, so "frame 30" was keyed at frame 0.19 (Studio runs at
+  160 ticks per frame). Frames are now converted, and `daz_get_keyframes`
+  reports real frames.
+
 ## [0.10.0] - 2026-11-24
 
 Requires dazpy 2.16.0 or later.
+
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
 
 ### Changed
 
@@ -86,6 +541,12 @@ Requires dazpy 2.15.0 or later.
   `dazpy.shot_library.conversation` / `dialogue_coverage` / `check_plan`;
   returns the cameras, the cut list and any continuity issues.
 
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
 ### Changed
 
 - The camera and shot tools now build their shots with `dazpy.shot_library`
@@ -130,6 +591,12 @@ Requires dazpy 2.15.0 or later.
 ## [0.8.0] - 2026-11-16
 
 First release on PyPI. Run it with `uvx daz-mcp-server`.
+
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
 
 ### Changed
 

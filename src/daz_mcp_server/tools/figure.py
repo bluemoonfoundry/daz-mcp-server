@@ -1,7 +1,7 @@
 """Figure/character MCP tools for DAZ Studio.
 
 Covers look-at helpers, reach-toward IK, interactive posing, pose reset,
-and pose file save/load via dazpy.
+pose file save/load via dazpy, and rigging (child bones, skin weights).
 """
 from __future__ import annotations
 
@@ -11,9 +11,43 @@ from fastmcp.exceptions import ToolError
 
 from dazpy import DazPose
 
+from .._annotations import CREATE, DESTRUCTIVE, EDIT
 from .._mcp import mcp, _execute_by_id
 from .._client import get_scene, run_dazpy
-from .._errors import handle_dazpy_error
+from .._emotions import resolve_bone
+from .._errors import handle_dazpy_error, run_tool
+from .morph import _gaze_target
+
+# Look-at chains, root to tip: (bone role, weight). Each bone turns `weight`
+# of the way toward the target from where its parents left it; the eyes
+# finish the aim. Roles resolve per figure generation via BONE_CANDIDATES.
+_EYES = [("lEye", 1.0), ("rEye", 1.0)]
+_LOOK_CHAINS: dict[str, list[tuple[str, float]]] = {
+    "eyes": _EYES,
+    "head": [("head", 0.6)] + _EYES,
+    "neck": [("neckLower", 0.3), ("neckUpper", 0.3), ("head", 0.6)] + _EYES,
+    "torso": [("chestLower", 0.15), ("chestUpper", 0.15), ("neckLower", 0.3),
+              ("neckUpper", 0.3), ("head", 0.6)] + _EYES,
+    "full": [("hip", 0.1), ("chestLower", 0.15), ("chestUpper", 0.15), ("neckLower", 0.3),
+             ("neckUpper", 0.3), ("head", 0.6)] + _EYES,
+}
+
+
+def _look(skel: Any, point: tuple[float, float, float], mode: str) -> dict[str, Any]:
+    """Aim *skel*'s look chain for *mode* at *point*; returns the common result keys."""
+    names = set(skel.bone_names())
+    chain = [(bone, w) for bone, w in
+             ((resolve_bone(role, names), w) for role, w in _LOOK_CHAINS[mode]) if bone]
+    result = skel.look_at(point, chain)
+    return {
+        "rotatedBones": [a.bone for a in result.applied],
+        "rotations": [{"bone": a.bone, "x": a.x, "y": a.y} for a in result.applied],
+    }
+
+
+def _check_mode(mode: str) -> None:
+    if mode not in _LOOK_CHAINS:
+        raise ToolError(f"mode must be one of {', '.join(_LOOK_CHAINS)}; got {mode!r}")
 
 # ---------------------------------------------------------------------------
 # Bone-group filter map (mirrors server.py _POSE_BONE_GROUPS)
@@ -46,7 +80,7 @@ _POSE_BONE_GROUPS: dict[str, set[str]] = {
 # Look-at / reach helpers
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_look_at_point(
     character_label: str,
     target_x: float,
@@ -56,9 +90,10 @@ async def daz_look_at_point(
 ) -> dict[str, Any]:
     """Make character look at a world-space point with configurable body involvement.
 
-    This helper uses cascading rotations from eyes through the body to create
-    natural-looking character attention. Different modes control how much of
-    the body participates in the look direction.
+    Turns a bone chain (hip/chest/neck/head/eyes, depending on mode) toward
+    the point, each bone a share of the way from where its parents left it;
+    the eyes finish the aim. Works in each bone's own frame, so it is correct
+    for turned figures (dazpy ``DazSkeleton.look_at``).
 
     Args:
         character_label: Display label or internal name of the character figure.
@@ -76,25 +111,21 @@ async def daz_look_at_point(
       - success: true on success
       - character: character label
       - mode: the mode used
-      - rotatedBones: list of bone labels that were rotated
-
-    Example:
-        # Character looks at point in front of them at eye level
-        daz_look_at_point("Genesis 9", 0, 160, 200, mode="head")
-
-        # Full body turn to look behind
-        daz_look_at_point("Genesis 9", 0, 140, -150, mode="full")
+      - rotatedBones: internal names of the bones that were turned
+      - rotations: [{bone, x, y}] pitch/yaw (degrees) each bone kept after
+        its joint limits
     """
-    return await _execute_by_id("vangard-look-at-point", {
-        "characterLabel": character_label,
-        "targetX": target_x,
-        "targetY": target_y,
-        "targetZ": target_z,
-        "mode": mode,
-    })
+    _check_mode(mode)
+
+    def _run() -> dict[str, Any]:
+        skel = get_scene().resolve_node(character_label)
+        out = _look(skel, (target_x, target_y, target_z), mode)
+        return {"success": True, "character": skel.describe().label, "mode": mode, **out}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_look_at_character(
     source_label: str,
     target_label: str,
@@ -121,23 +152,24 @@ async def daz_look_at_character(
       - target: target character label
       - mode: the mode used
       - targetPosition: {x, y, z} world coordinates of target's head
-      - rotatedBones: list of bone labels that were rotated
-
-    Example:
-        # Alice looks at Bob with head turn
-        daz_look_at_character("Alice", "Bob", mode="head")
-
-        # Bob turns his whole body to face Alice
-        daz_look_at_character("Bob", "Alice", mode="full")
+      - rotatedBones: internal names of the bones that were turned
+      - rotations: [{bone, x, y}] pitch/yaw (degrees) each bone kept after
+        its joint limits
     """
-    return await _execute_by_id("vangard-look-at-character", {
-        "sourceLabel": source_label,
-        "targetLabel": target_label,
-        "mode": mode,
-    })
+    _check_mode(mode)
+
+    def _run() -> dict[str, Any]:
+        scene = get_scene()
+        skel = scene.resolve_node(source_label)
+        point = _gaze_target(scene, target_label)
+        out = _look(skel, point, mode)
+        return {"success": True, "source": skel.describe().label, "target": target_label,
+                "mode": mode, "targetPosition": dict(zip("xyz", point)), **out}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_reach_toward(
     character_label: str,
     side: str,
@@ -147,9 +179,8 @@ async def daz_reach_toward(
 ) -> dict[str, Any]:
     """Position character's arm to reach toward a world-space point.
 
-    Uses pseudo-IK approximation to calculate shoulder and elbow rotations
-    that position the hand near the target point. Automatically adjusts
-    elbow bend based on target distance.
+    Iteratively rotates the arm chain to bring the hand to the point
+    (dazpy ``DazSkeleton.hand_to_target``), within the joints' limits.
 
     Args:
         character_label: Display label or internal name of the character.
@@ -162,30 +193,33 @@ async def daz_reach_toward(
       - success: true on success
       - character: character label
       - side: which arm was posed
-      - targetDistance: distance in cm from shoulder to target
-      - bones: list of bone labels that were rotated
-
-    Example:
-        # Reach right hand toward point in front at chest height
-        daz_reach_toward("Genesis 9", "right", 50, 130, 80)
-
-        # Reach left hand toward object on left side
-        daz_reach_toward("Genesis 9", "left", -60, 100, 50)
+      - converged: whether the hand reached the point (within tolerance)
+      - finalError: remaining hand-to-point distance in cm
+      - iterations: solver iterations used
+      - bones: the arm chain that was posed
 
     Note:
         This uses simplified IK approximation. For precise hand positioning
         or complex reaching, load an artist-created pose preset instead.
     """
-    return await _execute_by_id("vangard-reach-toward", {
-        "characterLabel": character_label,
-        "side": side,
-        "targetX": target_x,
-        "targetY": target_y,
-        "targetZ": target_z,
-    })
+    if side not in ("left", "right"):
+        raise ToolError(f"side must be 'left' or 'right'; got {side!r}")
+
+    def _run() -> dict[str, Any]:
+        skel = get_scene().resolve_node(character_label)
+        # 40 iterations: dazpy's default 12 leaves ordinary in-front reaches
+        # 6-30 cm short; 40 converges them to ~0.1 cm (live, G9).
+        r = skel.hand_to_target((target_x, target_y, target_z),
+                                source_anchor="r_hand" if side == "right" else "l_hand",
+                                max_iterations=40)
+        return {"success": True, "character": skel.describe().label, "side": side,
+                "converged": r.converged, "finalError": r.final_error,
+                "iterations": r.iterations, "bones": list(r.chain)}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_interactive_pose(
     char1_label: str,
     char2_label: str,
@@ -213,38 +247,28 @@ async def daz_interactive_pose(
       - char1: first character label
       - char2: second character label
       - interactionType: the interaction type used
-      - applied: list of pose components that were applied
-
-    Example:
-        # Position characters facing each other at conversation distance
-        daz_interactive_pose("Alice", "Bob", "face-each-other", distance=120)
-
-        # Create tight hug
-        daz_interactive_pose("Alice", "Bob", "hug", distance=30)
-
-        # Bob puts arm around Alice's shoulders
-        daz_interactive_pose("Bob", "Alice", "shoulder-arm")
+      - applied: list of staging steps that were applied
+      - alignment: per hand/foot target {anchor, converged, finalError (cm)}
+        from dazpy's interaction-recipe limb solver (works on Genesis 3/8/9)
 
     Note:
         These are simplified interaction poses. For natural-looking results,
         you may need to fine-tune positions and rotations using daz_set_property
         or load artist-created pose presets.
     """
-    args: dict[str, Any] = {
-        "char1Label": char1_label,
-        "char2Label": char2_label,
-        "interactionType": interaction_type,
-    }
-    if distance is not None:
-        args["distance"] = distance
-    return await _execute_by_id("vangard-interactive-pose", args)
+    if interaction_type not in ("face-each-other", "hug", "shoulder-arm", "handshake"):
+        raise ToolError("interaction_type must be face-each-other, hug, shoulder-arm or "
+                        f"handshake; got {interaction_type!r}")
+    from .. import _cinematic_staging  # pylint: disable=import-outside-toplevel
+    return await run_tool(lambda: _cinematic_staging.interactive_pose(
+        char1_label, char2_label, interaction_type, distance))
 
 
 # ---------------------------------------------------------------------------
 # Pose reset / save / load
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_reset_pose(
     node_label: str,
     zero_transforms: bool = False,
@@ -263,23 +287,30 @@ async def daz_reset_pose(
     Returns:
         Dict with node, bones_reset (count), and transforms_zeroed.
 
-    Examples:
-        daz_reset_pose("Genesis 9")
-        daz_reset_pose("Genesis 9", zero_transforms=True)  # also move to origin
-
     Notes:
         - This does not affect morph values. Use daz_set_morph or daz_set_property
           to zero morphs individually.
         - Keyframes on bone properties are not removed; use daz_clear_animation
           if you also need to strip animation data.
     """
-    return await _execute_by_id(
-        "vangard-reset-pose",
-        {"nodeLabel": node_label, "zeroTransforms": zero_transforms},
-    )
+    def _run() -> dict[str, Any]:
+        skel = get_scene().resolve_node(node_label)
+        names = skel.bone_names() if hasattr(skel, "bone_names") else []
+        if names:
+            skel.set_bone_rotations({n: (0.0, 0.0, 0.0) for n in names})
+        else:
+            for axis in ("XRotate", "YRotate", "ZRotate"):
+                skel.set_numeric_property(axis, 0.0)
+        if zero_transforms:
+            skel.set_position(0.0, 0.0, 0.0)
+            skel.set_numeric_property("Scale", 1.0)
+        return {"node": skel.describe().label, "bones_reset": len(names),
+                "transforms_zeroed": zero_transforms}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_save_pose(
     figure_label: str,
     pose_name: str,
@@ -304,10 +335,6 @@ async def daz_save_pose(
         - pose_name: name stored in the file
         - bone_count: number of bones captured
         - file: absolute path written
-
-    Examples:
-        daz_save_pose("Genesis 9", "Hero Idle", "C:/poses/hero_idle.json")
-        daz_save_pose("Victoria 9", "Sitting Pose", "D:/assets/sitting.json")
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -330,7 +357,7 @@ async def daz_save_pose(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_load_pose(
     figure_label: str,
     pose_path: str,
@@ -359,11 +386,6 @@ async def daz_load_pose(
         - pose_name: name from the pose file
         - bones_applied: number of bones whose values were written
         - bones_skipped: number of bones not found on the figure
-
-    Examples:
-        daz_load_pose("Genesis 9", "C:/poses/hero_idle.json")
-        daz_load_pose("Genesis 9", "C:/poses/hero_idle.json", bone_group="arms_only")
-        daz_load_pose("Clone 1", "C:/poses/sitting.json", bone_group="spine")
     """
     if bone_group != "full" and bone_group not in _POSE_BONE_GROUPS:
         raise ToolError(
@@ -412,7 +434,7 @@ async def daz_load_pose(
         handle_dazpy_error(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=DESTRUCTIVE)
 async def daz_erc_freeze(
     controller_node: str,
     controller_property: str,
@@ -447,9 +469,6 @@ async def daz_erc_freeze(
     Returns:
         Dict with success, controllerNode, controllerProperty, freezeNodes,
         propertiesFrozen.
-
-    Examples:
-        daz_erc_freeze("Genesis 8 Female", "MyShape", freeze_nodes=["Genesis 8 Female"])
     """
     payload: dict[str, Any] = {
         "controllerNode": controller_node,
@@ -461,4 +480,83 @@ async def daz_erc_freeze(
     }
     if freeze_nodes:
         payload["freezeNodes"] = freeze_nodes
+    # Stays a registered script: dazpy has no ERC (DzERCLink) editing API.
     return await _execute_by_id("vangard-erc-freeze", payload)
+
+
+# ---------------------------------------------------------------------------
+# Rigging: child bones and skin weights (Bug-Katalog #30)
+# ---------------------------------------------------------------------------
+# Registered scripts: dazpy has no skin-binding or bone-creation API. Both
+# scripts end with DzSkinBinding.checkAndNormalize(): without it the deformer
+# silently ignores a runtime-added bone binding's weights (found live; not in
+# the SDK docs). Weight maps use the BASE (un-subdivided) vertex count.
+
+
+def _vec3(name: str, value: list[float] | None) -> None:
+    if value is not None and len(value) != 3:
+        raise ToolError(f"{name} must have exactly 3 values [x, y, z], got {value!r}")
+
+
+@mcp.tool(annotations=CREATE)
+async def daz_create_child_bone(
+    parent_label: str,
+    name: str,
+    origin: list[float],
+    endpoint: list[float] | None = None,
+) -> dict[str, Any]:
+    """Add a new bone under an existing bone of a figure, ready for skin weights.
+
+    The bone gets an empty skin binding, so rotating it does nothing until
+    ``daz_set_skin_weights`` assigns vertices to it. The bind-pose origin is
+    not memorized (Joint Editor > Memorize Rigging does that).
+
+    Args:
+        parent_label: The existing bone (label, name, elementID or
+            ``Figure/bone`` path, e.g. ``"Genesis 9/head"``). It must belong to
+            a figure, not a prop.
+        name: Name and label of the new bone, e.g. ``"hairTail1"``.
+        origin: ``[x, y, z]`` bind-pose origin in figure space, cm.
+        endpoint: ``[x, y, z]`` bind-pose end point (default: 5 cm above origin).
+
+    Returns:
+        success, figure, parent, bone, elementID, vertexCount (the base-mesh
+        vertex count to size dense weights to), origin and endpoint.
+    """
+    _vec3("origin", origin)
+    _vec3("endpoint", endpoint)
+    payload: dict[str, Any] = {"parentLabel": parent_label, "name": name, "origin": origin}
+    if endpoint is not None:
+        payload["endpoint"] = endpoint
+    return await _execute_by_id("vangard-create-child-bone", payload)
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_set_skin_weights(
+    figure_label: str,
+    bone_weights: dict[str, Any],
+) -> dict[str, Any]:
+    """Write per-vertex skin weights for one or more bones of a figure.
+
+    At each vertex you set, the given bones get exactly those weights (scaled
+    down only if they sum above 1) and every other bone's weight there is
+    scaled so the total is 1: no need to zero the parent bone first, but the
+    change to the other bones' weights is permanent. Missing bone bindings
+    are created.
+
+    Args:
+        figure_label: The figure (label, name, elementID or path); not a prop.
+        bone_weights: Bone name to either a dense list with one weight per
+            base-mesh vertex (``vertexCount`` from ``daz_create_child_bone`` or
+            ``daz_get_figure_info``) or a sparse ``{"<vertex index>": weight}``
+            map. Indices are base (un-subdivided) mesh vertices.
+
+    Returns:
+        success, figure, vertexCount, updated (``[{bone, weightsSet}]``) and
+        errors: unknown bones, out-of-range indices or wrong-length lists,
+        which are skipped without failing the call, so check it.
+    """
+    return await _execute_by_id("vangard-set-skin-weights", {
+        "figureLabel": figure_label,
+        "boneWeights": bone_weights,
+    })

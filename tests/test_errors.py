@@ -27,7 +27,7 @@ class TestHandleDazpyErrorBusy:
         message = str(ctx.value)
         assert "DAZ Studio is busy" in message
         assert "DAZ Studio is currently loading a scene" in message
-        assert "Try again in a few seconds" in message
+        assert "Wait a few seconds and retry" in message
 
     def test_concurrency_limit_error_maps_to_tool_error_with_reason(self):
         """429 CONCURRENT_LIMIT_EXCEEDED also maps through the busy-error path."""
@@ -70,8 +70,50 @@ class TestHandleDazpyErrorExistingBehaviorUnchanged:
             handle_dazpy_error(exc)
         assert "bad();" in str(ctx.value)
 
-    def test_unmapped_exception_reraised_as_is(self):
-        """Exceptions with no explicit mapping are re-raised unchanged."""
-        exc = ValueError("not a dazpy error")
-        with pytest.raises(ValueError):
-            handle_dazpy_error(exc)
+    def test_unmapped_exception_becomes_tool_error_with_type(self, capsys):
+        """Non-dazpy exceptions map to a ToolError naming the type and message,
+        and the traceback goes to stderr (a4m.9)."""
+        try:
+            raise ValueError("not a dazpy error")
+        except ValueError as exc:
+            with pytest.raises(ToolError) as ctx:
+                handle_dazpy_error(exc)
+        assert str(ctx.value) == "ValueError: not a dazpy error"
+        assert isinstance(ctx.value.__cause__, ValueError)
+        assert "Traceback" in capsys.readouterr().err
+
+    def test_key_error_message_is_readable(self):
+        """KeyError's repr-quoted message still names the missing key."""
+        with pytest.raises(ToolError, match="KeyError: 'label'"):
+            handle_dazpy_error(KeyError("label"))
+
+    def test_tool_error_passes_through_unchanged(self):
+        """A ToolError (e.g. StillRunningError) is re-raised as the same object."""
+        original = ToolError("already actionable")
+        with pytest.raises(ToolError) as ctx:
+            handle_dazpy_error(original)
+        assert ctx.value is original
+
+    def test_unmapped_dazpy_error_uses_its_message(self):
+        """A dazpy error with no specific mapping keeps its own message."""
+        with pytest.raises(ToolError, match="something odd"):
+            handle_dazpy_error(daz_exc.DazError("something odd"))
+
+
+def test_server_response_error_keeps_the_servers_detail():
+    """The envelope's detail names the bad field (e.g. 'bone not found: rHand');
+    the generic message alone is useless to the model."""
+    exc = daz_exc.ServerResponseError("A field in the request has an invalid value",
+                                      status_code=400)
+    exc.error_code, exc.detail = "INVALID_FIELD", "bone not found: rHand"
+    with pytest.raises(ToolError) as ctx:
+        handle_dazpy_error(exc)
+    assert str(ctx.value) == "A field in the request has an invalid value: bone not found: rHand"
+
+
+def test_server_response_error_detail_already_in_message_is_not_repeated():
+    exc = daz_exc.ServerResponseError("Script not found: x", status_code=400)
+    exc.detail = "Script not found: x"
+    with pytest.raises(ToolError) as ctx:
+        handle_dazpy_error(exc)
+    assert str(ctx.value) == "Script not found: x"

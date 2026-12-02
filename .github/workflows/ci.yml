@@ -39,9 +39,10 @@ jobs:
           # function right next to its usage, a consistent, deliberate convention
           # across the whole suite (not incidental to any one file) rather than a
           # real defect (daz-mcp-server-e2v).
-          # --fail-under: pass CI on rating >=7.0 despite warnings/refactors/conventions.
-          uv run --with pylint pylint --fail-under=7.0 $(git ls-files '*.py' | grep -v '^tests/')
-          uv run --with pylint pylint --fail-under=7.0 --disable=redefined-outer-name,unused-argument,missing-function-docstring,missing-class-docstring,import-outside-toplevel $(git ls-files 'tests/*.py')
+          # --fail-under=9.5: src/ scored 9.75 and tests/ 9.85 on 2026-11-28 (a4m.23);
+          # the bar sits just under that so new warnings fail CI. Raise it as code improves.
+          uv run --with pylint pylint --fail-under=9.5 $(git ls-files '*.py' | grep -v '^tests/')
+          uv run --with pylint pylint --fail-under=9.5 --disable=redefined-outer-name,unused-argument,missing-function-docstring,missing-class-docstring,import-outside-toplevel $(git ls-files 'tests/*.py')
 
       - name: Build
         run: uv build

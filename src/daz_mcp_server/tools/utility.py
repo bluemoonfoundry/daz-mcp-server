@@ -1,29 +1,32 @@
 """Utility tools: status, script execution, script help, property inspection,
-scene validation, event waiting, and macro recording/replay.
+scene validation, event waiting, session stats and the last error.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
 
+from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
 from .._mcp import (
     mcp,
     _execution_payload,
     _execute_by_id,
     _execute_raw,
+    check_idempotency_key,
     with_args_variable,
 )
-from .._client import get_async_daz_client
-from .._errors import handle_dazpy_error
+from .._client import get_async_daz_client, get_scene
+from .._errors import handle_dazpy_error, run_tool
+from .._validation import validate_scene
 from .._guides import GUIDE_NAMES, guide_index, read_guide
 from .. import _compat
+from .. import _session_stats
 
 # ---------------------------------------------------------------------------
 # Module-level state
@@ -37,12 +40,6 @@ try:
 except (OSError, json.JSONDecodeError):
     pass
 
-# Mutable module state toggled via `global` in daz_start_recording()/
-# daz_stop_recording() below, not a real constant.
-_macro_recording: bool = False  # pylint: disable=invalid-name
-_current_macro: dict[str, Any] | None = None  # pylint: disable=invalid-name
-_macro_library: dict[str, dict[str, Any]] = {}
-_call_stats: dict[str, int] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -50,24 +47,59 @@ _call_stats: dict[str, int] = {}
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_status() -> dict[str, Any]:
-    """Check DAZ Studio connectivity. Returns server status and version, plus
-    ``plugin_compatibility``: the target host:port, plugin and dazpy versions,
-    the minimum plugin version, and upgrade advice when the plugin is too old."""
+    """Check DAZ Studio connectivity and what this Studio supports.
+
+    Returns server status and version; ``plugin_compatibility`` (host:port,
+    plugin and dazpy versions, upgrade advice); and ``capabilities``: Studio
+    version, enabled ``features``, ``limits``, ``render_engines``,
+    ``companion_plugins``, ``artifact_roots`` and route counts.
+    """
+    client = get_async_daz_client()
     try:
-        status = await get_async_daz_client().status()
+        status = await client.status()
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
-    return {**status, "plugin_compatibility": _compat.summary()}
+    out = {**status, "plugin_compatibility": _compat.summary()}
+    try:
+        out["capabilities"] = _capabilities_summary(await client.capabilities())
+    except daz_exc.DazError as exc:  # older plugin without GET /capabilities
+        out["capabilities"] = None
+        out["capabilities_note"] = f"capabilities unavailable: {exc}"
+    return out
 
 
-@mcp.tool(tags={"desktop"})
+def _capabilities_summary(caps: dict[str, Any]) -> dict[str, Any]:
+    """The parts of GET /capabilities a model can act on, without the route table."""
+    features = caps.get("features") or {}
+    engines = caps.get("render_engines") or {}
+    return {
+        "server": caps.get("server"),
+        "studio": caps.get("studio"),
+        "features": sorted(k for k, v in features.items() if v is True),
+        "limits": caps.get("limits"),
+        "render_engines": {k: engines[k] for k in ("selectable", "active_class")
+                           if k in engines},
+        "companion_plugins": caps.get("companion_plugins") or [],
+        "artifact_roots": (caps.get("security") or {}).get("artifact_roots") or [],
+        "route_count": len(caps.get("routes") or []),
+        "plugin_route_count": len(caps.get("plugin_routes") or []),
+    }
+
+
+@mcp.tool(tags={"desktop"}, annotations=DESTRUCTIVE)
 async def daz_execute(
-    script: str,
+    script: str | None = None,
     args: dict[str, Any] | None = None,
+    script_file: str | None = None,
 ) -> dict[str, Any]:
-    """Execute inline DazScript code in DAZ Studio.
+    """Execute DazScript in DAZ Studio and return its result.
+
+    Pass inline ``script`` or a ``script_file`` on the DAZ Studio machine
+    (``getScriptFileName()`` and relative ``include()`` work for files). For
+    long work run it as a job instead: daz_submit_script (inline) or
+    daz_run_script_job (file).
 
     Scripts run in the DAZ Studio JavaScript environment. Global objects:
     Scene (DzScene), App (DzApp), MainWindow.
@@ -92,34 +124,25 @@ async def daz_execute(
        ✅ mgr.getMenu() walks DzActionMenu (item.label / item.action)
        ✅ new DzERCFreeze() for headless ERC freeze — do not act.trigger()
 
-    For detailed examples and documentation, use the daz_script_help tool first.
+    6. ❌ NEVER loop setValue() on figure bone rotations (IK/search): each
+       costs ~10 ms (corrective morphs); 1000s freeze Studio for minutes.
+       ✅ Do the math in JS, then set each rotation once.
+
+    Examples: daz_script_help.
 
     Args:
         script: DazScript (JavaScript) source code to execute.
-        args: Optional JSON object, available in the script as the ``args``
-            variable (and as ``getArguments()[0]``).
+        args: Optional JSON object: the ``args`` variable in an inline script,
+            ``getArguments()[0]`` in both.
+        script_file: Absolute path to a .dsa/.ds file to run instead of ``script``.
 
     Returns:
         Object with keys: success, result, output (list of print() lines), error.
     """
-    return await _execute_raw(with_args_variable(script), args)
-
-
-@mcp.tool()
-async def daz_execute_file(
-    script_file: str,
-    args: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Execute a DazScript file on disk inside DAZ Studio.
-
-    Args:
-        script_file: Absolute path to the .dsa/.ds script file on the DAZ Studio machine.
-        args: Optional JSON-serialisable object, read inside the file with
-            ``getArguments()[0]`` (a file has no ``args`` variable).
-
-    Returns:
-        Object with keys: success, result, output (list of print() lines), error.
-    """
+    if (script is None) == (script_file is None):
+        raise ToolError("Pass exactly one of script or script_file")
+    if script is not None:
+        return await _execute_raw(with_args_variable(script), args)
     try:
         result = await get_async_daz_client().execute_file(script_file, args)
     except daz_exc.DazError as exc:
@@ -127,42 +150,50 @@ async def daz_execute_file(
     return _execution_payload(result)
 
 
-@mcp.tool()
-async def daz_execute_file_async(
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_execute_file(
+    script_file: str,
+    args: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Deprecated, removed in 0.12.0: use daz_execute(script_file=...)."""
+    return await daz_execute(args=args, script_file=script_file)
+
+
+async def submit_file_job(
     script_file: str,
     args: dict[str, Any] | None = None,
     report_file: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a DazScript file as a background job and return immediately.
+    """Queue a DazScript file as a background job; returns its request id.
 
-    Use this for long-running file-backed work such as pose sweeps, simulations,
-    exports, and batch renders. DAZ Studio loads the file when the queued job
-    starts, so ``getScriptFileName()`` and relative ``include()`` calls keep
-    working. Poll with ``daz_get_request_status``, fetch the final response with
-    ``daz_get_request_result``, or stop queued work with ``daz_cancel_request``.
-
-    Args:
-        script_file: Absolute path to the .dsa/.ds file on the DAZ Studio machine.
-        args: Optional JSON-serialisable object available through
-            ``getArguments()[0]`` in the script.
-        report_file: Optional absolute path to a per-job JSONL event file. The
-            server truncates it on submission and exposes its structured
-            progress, bounded log tail, and output manifest through the normal
-            request status/result tools.
-
-    Returns:
-        The queued job record: request_id, status, and submitted_at.
+    DAZ Studio loads the file when the job starts, so ``getScriptFileName()``
+    and relative ``include()`` keep working. ``report_file`` is a per-job
+    JSONL event file whose progress, log tail and output manifest the request
+    status/result calls expose.
     """
     try:
         request_id = await get_async_daz_client().execute_file_async_submit(
-            script_file, args, report_file=report_file
+            script_file, args, report_file=report_file,
+            idempotency_key=check_idempotency_key(idempotency_key),
         )
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
     return {"request_id": request_id, "status": "queued"}
 
 
-@mcp.tool(tags={"desktop"})
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_execute_file_async(
+    script_file: str,
+    args: dict[str, Any] | None = None,
+    report_file: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """Deprecated, removed in 0.12.0: use daz_run_script_job."""
+    return await submit_file_job(script_file, args, report_file, idempotency_key)
+
+
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_script_help(topic: str = "overview") -> str:
     """Get DazScript documentation, examples, and best practices.
 
@@ -218,7 +249,7 @@ async def daz_script_help(topic: str = "overview") -> str:
     return f"# {title}\n\n{content}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_find_actions(
     query: str,
     max_results: int = 30,
@@ -240,11 +271,9 @@ async def daz_find_actions(
     Returns:
         Dict with query, count, scanned, truncated, and
         matches[{className, simpleText, description, defaultMenu, actionGroup}].
-
-    Examples:
-        daz_find_actions("ERC Freeze")
-        daz_find_actions("DzStrandHairCreateNodeAction")
     """
+    # Stays on its registered script: dazpy has no DzActionMgr API, and this
+    # is read-only discovery (it never triggers an action).
     return await _execute_by_id(
         "vangard-find-actions",
         {"query": query, "maxResults": max_results},
@@ -256,7 +285,7 @@ async def daz_find_actions(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=EDIT)
 async def daz_batch_set_properties(
     operations: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -278,30 +307,34 @@ async def daz_batch_set_properties(
       - failureCount: Number of failed operations
       - total: Total number of operations attempted
 
-    Example:
-        # Set multiple properties on different nodes
-        daz_batch_set_properties([
-            {"nodeLabel": "Genesis 9", "propertyName": "XTranslate", "value": 100},
-            {"nodeLabel": "Genesis 9", "propertyName": "YRotate", "value": 45},
-            {"nodeLabel": "Camera 1", "propertyName": "ZTranslate", "value": 300}
-        ])
-
-        # Apply multiple morphs to a character
-        daz_batch_set_properties([
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMSmile", "value": 0.5},
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMEyesWide", "value": 0.3},
-            {"nodeLabel": "Genesis 9", "propertyName": "PHMBrowsUp", "value": 0.4}
-        ])
-
     Note:
         This is significantly more efficient than calling daz_set_property
         individually for each operation. All operations execute in a single
         script call to DAZ Studio.
     """
-    return await _execute_by_id("vangard-batch-set-properties", {"operations": operations})
+    ops = []
+    for i, op in enumerate(operations):
+        if not isinstance(op, dict) or not {"nodeLabel", "propertyName", "value"} <= op.keys():
+            raise ToolError(
+                f"operations[{i}] needs nodeLabel, propertyName and value; got {op!r}")
+        ops.append((op["nodeLabel"], op["propertyName"], op["value"]))
+
+    def _run() -> dict[str, Any]:
+        results = []
+        for (node_label, _prop, _value), r in zip(ops, get_scene().set_numeric_properties(ops)):
+            if r.ok:
+                results.append({"success": True, "node": r.node, "property": r.property,
+                                "value": r.value})
+            else:
+                results.append({"success": False, "node": node_label, "error": r.error})
+        ok = sum(1 for r in results if r["success"])
+        return {"results": results, "successCount": ok, "failureCount": len(results) - ok,
+                "total": len(results)}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_inspect_properties(
     node_label: str,
     property_type: str = "all",
@@ -339,13 +372,21 @@ async def daz_inspect_properties(
             "count": 45
         }
     """
-    return await _execute_by_id("vangard-inspect-properties", {
-        "nodeLabel": node_label,
-        "propertyType": property_type,
-    })
+    kinds = ("all", "numeric", "transform", "morph", "bool", "string")
+    if property_type not in kinds:
+        raise ToolError(f"property_type must be one of {', '.join(kinds)}; got {property_type!r}")
+
+    def _run() -> dict[str, Any]:
+        node = get_scene().resolve_node(node_label)
+        props = [{"label": d.label, "name": d.name, "type": d.type, "value": d.value,
+                  "min": d.min, "max": d.max, "path": d.path, "is_animatable": d.is_animatable}
+                 for d in node.property_details(property_type)]
+        return {"node": node.describe().label, "properties": props, "count": len(props)}
+
+    return await run_tool(_run)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_get_property_metadata(
     node_label: str,
     property_name: str,
@@ -374,18 +415,25 @@ async def daz_get_property_metadata(
             "node": "Spotlight 1"
         }
     """
-    return await _execute_by_id("vangard-get-property-metadata", {
-        "nodeLabel": node_label,
-        "propertyName": property_name,
-    })
+    def _run() -> dict[str, Any]:
+        node = get_scene().resolve_node(node_label)
+        try:
+            d = node.property_detail(property_name)
+        except daz_exc.PropertyNotFoundError as e:
+            raise ToolError(f"Property not found: {property_name} on {node_label}") from e
+        return {"label": d.label, "name": d.name, "type": d.type, "current_value": d.value,
+                "default_value": d.default, "min": d.min, "max": d.max,
+                "is_animatable": d.is_animatable, "path": d.path,
+                "node": node.describe().label}
+
+    return await run_tool(_run)
 
 
 # ---------------------------------------------------------------------------
 # Tools — script / scene validation
 # ---------------------------------------------------------------------------
 
-
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_validate_script(script: str) -> dict[str, Any]:
     """Check a DazScript string for known anti-patterns before execution.
 
@@ -505,15 +553,22 @@ async def daz_validate_script(script: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_validate_scene() -> dict[str, Any]:
     """Validate the current scene for common issues before rendering.
 
     Checks:
-    - Character/figure bounding box collisions (interpenetration)
-    - Lighting presence and quality
+    - Character/figure bounding box collisions (top-level figures only)
+    - Whether anything lights the render (lights, environment dome/sun, camera
+      headlamp; dazpy ``DazScene.check``), and single-light scenes
+    - Whether each figure is in the active viewport camera's frame
     - Camera presence
     - Empty scene (no figures)
+
+    Issue/warning ``type`` is ``collision``, a dazpy check code (``no_light``,
+    ``no_subject_in_frame``, ``subject_out_of_frame``,
+    ``subject_not_in_frame``), ``poor-lighting``, ``no-camera`` or
+    ``no-figures``. ``findings`` holds the raw dazpy check findings.
 
     Returns a score (0-100) and breakdown by category, plus actionable
     suggestions for any issues found.
@@ -542,11 +597,12 @@ async def daz_validate_scene() -> dict[str, Any]:
                 "figures": 2,
                 "cameras": 1,
                 "lights": 3,
-                "environment_lighting": false
-            }
+                "lit": true
+            },
+            "findings": [...]
         }
     """
-    return await _execute_by_id("vangard-validate-scene")
+    return await run_tool(lambda: validate_scene(get_scene()))
 
 
 # ---------------------------------------------------------------------------
@@ -554,7 +610,7 @@ async def daz_validate_scene() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def daz_wait_for_scene_event(
     event_types: list[str],
     timeout_seconds: int = 30,
@@ -623,320 +679,58 @@ async def daz_wait_for_scene_event(
 
 
 # ---------------------------------------------------------------------------
-# Tools — macro recording / replay
-# ---------------------------------------------------------------------------
-
-
-@mcp.tool()
-async def daz_start_recording(
-    macro_name: str,
-    description: str = "",
-) -> dict[str, Any]:
-    """Start recording a macro — all subsequent MCP tool calls will be captured.
-
-    Macros allow you to record sequences of operations and replay them later,
-    optionally with parameter substitution. This is useful for:
-    - Creating reusable workflows
-    - Batch operations
-    - Complex multi-step processes
-    - Sharing workflows across scenes
-
-    Args:
-        macro_name: Unique name for this macro (1-64 characters, letters/digits/hyphens/underscores)
-        description: Optional description of what this macro does
-
-    Returns:
-        Dict with success, macro_name, description, and started_at timestamp.
-
-    Example:
-        # Start recording a portrait setup workflow
-        daz_start_recording("portrait_setup", "Standard portrait lighting and framing")
-
-        # Perform operations (these will be recorded)
-        daz_apply_lighting_preset("three-point", "Genesis 9")
-        daz_frame_shot("Camera 1", "Genesis 9", "medium-close-up")
-
-        # Stop recording
-        daz_stop_recording()
-
-    Note:
-        - Only one macro can be recorded at a time
-        - Macros are stored in memory and lost when MCP server restarts
-        - Use daz_replay_macro() to execute saved macros
-    """
-    global _macro_recording, _current_macro  # pylint: disable=global-statement
-
-    # Validate macro name
-    if not macro_name or len(macro_name) > 64:
-        raise ToolError("Macro name must be 1-64 characters")
-    if not macro_name.replace("-", "").replace("_", "").isalnum():
-        raise ToolError("Macro name must contain only letters, digits, hyphens, and underscores")
-
-    # Check if already recording
-    if _macro_recording:
-        raise ToolError(
-            f"Already recording macro '{_current_macro['name']}'. "
-            "Stop current recording with daz_stop_recording() first."
-        )
-
-    # Initialize recording session
-    _macro_recording = True
-    _current_macro = {
-        "name": macro_name,
-        "description": description,
-        "started_at": datetime.now().isoformat(),
-        "operations": [],
-    }
-
-    return {
-        "success": True,
-        "macro_name": macro_name,
-        "description": description,
-        "started_at": _current_macro["started_at"],
-        "message": f"Recording macro '{macro_name}'. Call daz_stop_recording() when done.",
-    }
-
-
-@mcp.tool()
-async def daz_stop_recording() -> dict[str, Any]:
-    """Stop recording the current macro and save it to the macro library.
-
-    The recorded macro will be saved in memory and can be replayed using
-    daz_replay_macro(). Recording is automatically stopped.
-
-    Returns:
-        Dict with success, macro details (name, description, operation_count),
-        and saved_at timestamp.
-
-    Example:
-        # Start recording
-        daz_start_recording("my_workflow")
-
-        # ... perform operations ...
-
-        # Stop and save
-        result = daz_stop_recording()
-        print(f"Saved macro with {result['operation_count']} operations")
-
-    Note:
-        - Macros are stored in memory only (lost on MCP server restart)
-        - If macro name already exists, it will be overwritten
-        - No operations are actually recorded yet — this is placeholder for future implementation
-    """
-    global _macro_recording, _current_macro, _macro_library
-
-    # Check if recording is active
-    if not _macro_recording:
-        raise ToolError("No macro recording in progress. Use daz_start_recording() first.")
-
-    # Finalize macro
-    # pylint: disable=unsubscriptable-object,unsupported-assignment-operation
-    _current_macro["saved_at"] = datetime.now().isoformat()
-    operation_count = len(_current_macro["operations"])
-
-    # Save to library
-    macro_name = _current_macro["name"]
-    _macro_library[macro_name] = _current_macro
-
-    # Clear recording state
-    result = {
-        "success": True,
-        "macro_name": macro_name,
-        "description": _current_macro["description"],
-        "operation_count": operation_count,
-        "saved_at": _current_macro["saved_at"],
-        "message": f"Macro '{macro_name}' saved with {operation_count} operations.",
-    }
-    # pylint: enable=unsubscriptable-object,unsupported-assignment-operation
-
-    _macro_recording = False
-    _current_macro = None
-
-    return result
-
-
-@mcp.tool()
-async def daz_replay_macro(
-    macro_name: str,
-    parameters: dict[str, Any] | None = None,  # pylint: disable=unused-argument
-    # Parameter substitution not yet implemented; see docstring below.
-) -> dict[str, Any]:
-    """Replay a saved macro with optional parameter substitution.
-
-    Executes all operations recorded in a macro sequentially. Supports parameter
-    substitution to customize behavior at replay time.
-
-    Args:
-        macro_name: Name of the macro to replay (from daz_list_macros)
-        parameters: Optional dict of parameter values for substitution.
-                    Use keys like "subject", "camera", "intensity" etc.
-                    The macro will replace placeholder values with these runtime values.
-
-    Returns:
-        Dict with success, macro_name, results list (one per operation),
-        successful_count, failed_count, and duration_ms.
-
-    Example:
-        # Record a macro for one character
-        daz_start_recording("portrait_setup")
-        daz_apply_lighting_preset("three-point", "Genesis 9")
-        daz_frame_shot("Camera 1", "Genesis 9", "close-up")
-        daz_stop_recording()
-
-        # Replay for different character
-        daz_replay_macro("portrait_setup", parameters={"subject": "Alice"})
-
-    Note:
-        - Parameter substitution not yet implemented in Phase 1
-        - Operations execute sequentially; failure in one doesn't stop others
-        - Results include success/failure status for each operation
-    """
-    global _macro_library
-
-    # Look up macro
-    if macro_name not in _macro_library:
-        available = list(_macro_library.keys())
-        raise ToolError(
-            f"Macro '{macro_name}' not found. "
-            f"Available macros: {available if available else '(none)'}"
-        )
-
-    macro = _macro_library[macro_name]
-    operations = macro["operations"]
-
-    if not operations:
-        return {
-            "success": True,
-            "macro_name": macro_name,
-            "message": "Macro has no operations to replay.",
-            "results": [],
-            "successful_count": 0,
-            "failed_count": 0,
-        }
-
-    # TODO: Implement operation replay
-    # For now, return placeholder response
-    return {
-        "success": True,
-        "macro_name": macro_name,
-        "message": f"Macro '{macro_name}' replay not yet implemented (Phase 1 placeholder).",
-        "results": [],
-        "successful_count": 0,
-        "failed_count": 0,
-        "operation_count": len(operations),
-    }
-
-
-@mcp.tool()
-async def daz_list_macros() -> dict[str, Any]:
-    """List all saved macros in the macro library.
-
-    Returns all macros with their metadata. Useful for discovering available
-    workflows and checking macro details before replay.
-
-    Returns:
-        Dict with macros list (each containing name, description, operation_count,
-        saved_at), and total count.
-
-    Example:
-        result = daz_list_macros()
-        for macro in result['macros']:
-            print(f"{macro['name']}: {macro['operation_count']} operations")
-
-    Note:
-        - Macros are session-only (lost when MCP server restarts)
-        - Use daz_replay_macro() to execute a saved macro
-    """
-    global _macro_library
-
-    macros_list = []
-    for name, macro in _macro_library.items():
-        macros_list.append({
-            "name": name,
-            "description": macro.get("description", ""),
-            "operation_count": len(macro.get("operations", [])),
-            "saved_at": macro.get("saved_at", ""),
-        })
-
-    # Sort by name
-    macros_list.sort(key=lambda m: m["name"])
-
-    return {
-        "macros": macros_list,
-        "count": len(macros_list),
-    }
-
-
-# ---------------------------------------------------------------------------
 # Tools — intelligence / meta
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def daz_auto_improve_scene() -> dict[str, Any]:
     """Automatically validate the scene and attempt to fix common issues."""
-    validation = await _execute_by_id("vangard-validate-scene")
-    issues = validation.get("issues", []) if isinstance(validation, dict) else []
+    validation = await run_tool(lambda: validate_scene(get_scene()))
     fixed = []
-    for issue in issues:
-        issue_type = issue.get("type", "") if isinstance(issue, dict) else ""
-        if issue_type == "missing_lights":
-            await _execute_by_id(
-                "vangard-create-light", {"lightType": "distant", "label": "Auto Light"}
-            )
-            fixed.append("Added missing light")
+    if any(i["type"] == "no_light" for i in validation["issues"]):
+        def _add_light() -> None:
+            light = get_scene().create_light("distant")
+            light.label = "Auto Light"
+        await run_tool(_add_light)
+        fixed.append("Added missing light")
     return {"validation": validation, "fixed": fixed, "count": len(fixed)}
 
 
-@mcp.tool()
-async def daz_suggest_next_action() -> dict[str, Any]:
-    """Suggest the next action to take based on scene state."""
-    scene_info = await _execute_by_id("vangard-scene-info")
-    suggestions = []
-    if isinstance(scene_info, dict):
-        if not scene_info.get("figures"):
-            suggestions.append({
-                "action": "daz_load_file",
-                "reason": "No figures in scene - load a character",
-            })
-        if not scene_info.get("lights"):
-            suggestions.append({"action": "daz_create_light", "reason": "No lights - add lighting"})
-        if not scene_info.get("cameras"):
-            suggestions.append({
-                "action": "daz_create_camera",
-                "reason": "No cameras - add a camera",
-            })
-    if not suggestions:
-        suggestions.append({"action": "daz_render", "reason": "Scene looks ready to render"})
-    return {"suggestions": suggestions}
+@mcp.tool(tags={"default"}, annotations=READ_ONLY)
+async def daz_get_performance_stats(reset: bool = False) -> dict[str, Any]:
+    """Where this session's time went: per-tool timings, time inside tools
+    (``tool_busy_s``) versus between calls (``between_calls_s``, the model's
+    share) and a call ``timeline``. Covers calls since server start or the last
+    reset, from the first call's start to the last call's end.
+
+    Args:
+        reset: Return the stats, then clear them, to time one task on its own.
+    """
+    stats = _session_stats.performance_stats()
+    if reset:
+        _session_stats.reset()
+        stats["reset"] = True
+    return stats
 
 
-@mcp.tool()
-async def daz_get_performance_stats() -> dict[str, Any]:
-    """Return session performance statistics."""
-    return {"call_stats": _call_stats, "total_calls": sum(_call_stats.values())}
-
-
-@mcp.tool(tags={"desktop"})
+@mcp.tool(tags={"desktop"}, annotations=READ_ONLY)
 async def daz_explain_last_error() -> dict[str, Any]:
-    """Explain common DAZ Studio errors and how to fix them."""
-    return {
-        "common_errors": [
-            {
-                "error": "Node not found",
-                "fix": "Check node label spelling; use daz_scene_info to list nodes",
-            },
-            {
-                "error": "Script execution failed",
-                "fix": "Validate script with daz_validate_script first",
-            },
-            {
-                "error": "Connection refused",
-                "fix": "Ensure DAZ Studio is running and DazScriptServer plugin is active",
-            },
-            {
-                "error": "Rate limit exceeded",
-                "fix": "Wait a moment and retry; or increase rate limit in plugin settings",
-            },
-        ]
-    }
+    """Explain the most recent tool error in this session and how to fix it.
+
+    Returns ``last_error`` (``tool``, ``error_type``, ``message``, ``arguments``
+    and ``at``, or null when no tool has failed yet) and ``hints``: fixes for
+    the kind of error it was. With no error yet, ``hints`` lists the common
+    errors and their fixes.
+    """
+    error = _session_stats.last_error()
+    if error is None:
+        return {
+            "last_error": None,
+            "hints": [hint for _, hint in _session_stats.ERROR_HINTS],
+        }
+    hints = _session_stats.hints_for(error["message"]) or [
+        "No known cause matched. Read the message: a DazScript error names the "
+        "line; a dazpy error names the node or property it couldn't use."
+    ]
+    return {"last_error": error, "hints": hints}

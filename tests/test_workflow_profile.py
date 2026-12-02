@@ -16,10 +16,11 @@ from daz_mcp_server.tools import workflow
 
 DEFAULT_TOOLS = {
     "daz_fetch_artifact",
+    "daz_get_performance_stats",
     "daz_inspect_scene",
     "daz_run_script_job",
     "daz_observe_job",
-    "daz_submit_job",
+    "daz_preview",
     "daz_recipe_validate",
     "daz_recipe_plan",
     "daz_recipe_apply",
@@ -36,11 +37,13 @@ async def main():
     tools = await mcp.list_tools(run_middleware=False)
     resources = await mcp.list_resources(run_middleware=False)
     templates = await mcp.list_resource_templates(run_middleware=False)
+    prompts = await mcp.list_prompts(run_middleware=False)
     print(json.dumps({
         "profile": ACTIVE_PROFILE,
         "tools": [tool.name for tool in tools],
         "resources": [str(resource.uri) for resource in resources],
         "templates": [str(template.uri_template) for template in templates],
+        "prompts": sorted(prompt.name for prompt in prompts),
     }))
 asyncio.run(main())
 """
@@ -68,9 +71,9 @@ def test_compact_profile_exposes_only_workflow_tools_and_help_resources():
 
 def test_profiles_resource_describes_every_compact_tool():
     text = workflow.daz_profiles_resource()
-    assert "ten" in text and "five" not in text
-    for name in ("validate", "plan", "apply", "observe", "render"):
-        assert name in text
+    assert f"exposes {len(DEFAULT_TOOLS)} tools" in text
+    for name in sorted(DEFAULT_TOOLS):
+        assert f"`{name}`" in text, name
     assert "daz://guide/recipe" in text
 
 
@@ -88,17 +91,17 @@ def test_expert_profile_preserves_detailed_surface():
     assert DEFAULT_TOOLS < set(snapshot["tools"])
     assert "daz_set_property" in snapshot["tools"]
     assert "daz_execute" in snapshot["tools"]
-    assert len(snapshot["tools"]) == 167
+    assert len(snapshot["tools"]) == 171
 
 
 async def test_run_script_job_delegates_file_job(monkeypatch):
     calls = []
 
-    async def submit(script_file, args, report_file):
+    async def submit(script_file, args, report_file, idempotency_key=None):
         calls.append((script_file, args, report_file))
         return {"request_id": "job-1", "status": "queued"}
 
-    monkeypatch.setattr(workflow, "daz_execute_file_async", submit)
+    monkeypatch.setattr(workflow, "submit_file_job", submit)
     result = await workflow.daz_run_script_job(
         "C:/recipes/pose-probe.dsa",
         {"doggy": True},
@@ -117,11 +120,11 @@ async def test_run_script_job_delegates_file_job(monkeypatch):
 async def test_run_script_job_takes_script_file_keyword(monkeypatch):
     calls = []
 
-    async def submit(script_file, args, report_file):
+    async def submit(script_file, args, report_file, idempotency_key=None):
         calls.append((script_file, args, report_file))
         return {"request_id": "job-2", "status": "queued"}
 
-    monkeypatch.setattr(workflow, "daz_execute_file_async", submit)
+    monkeypatch.setattr(workflow, "submit_file_job", submit)
     await workflow.daz_run_script_job(script_file="C:/scripts/probe.dsa", parameters={"a": 1})
     assert calls == [("C:/scripts/probe.dsa", {"a": 1}, None)]
 
@@ -158,29 +161,110 @@ async def test_observe_job_routes_each_action(monkeypatch):
     assert (await workflow.daz_observe_job("job-1", "cancel"))["route"] == "cancel"
 
 
-async def test_fetch_artifact_returns_only_manifest_files(monkeypatch, tmp_path: Path):
+class _ArtifactClient:
+    """Fake AsyncDazClient artifact surface (GET /artifacts/...)."""
+
+    def __init__(self, artifacts, listing_error=None):
+        self.artifacts = artifacts
+        self.listing_error = listing_error
+        self.calls = []
+
+    async def list_artifacts(self, request_id):
+        self.calls.append(("list", request_id))
+        if self.listing_error:
+            raise self.listing_error
+        return {"success": True, "request_id": request_id, "status": "completed",
+                "count": len(self.artifacts), "artifacts": self.artifacts}
+
+    async def download_artifact(self, request_id, artifact_id):
+        self.calls.append(("download", artifact_id))
+        return b"bytes-of-" + artifact_id.encode()
+
+    async def get_artifact_thumbnail(self, request_id, artifact_id, size=256):
+        self.calls.append(("thumbnail", artifact_id, size))
+        return b"png-thumb"
+
+
+def _entry(artifact_id, path, label, mime, size=100, available=True, thumb=True):
+    return {"artifact_id": artifact_id, "path": path, "label": label, "url": "",
+            "available": available, "size": size, "content_type": mime,
+            "filename": Path(path).name, "thumbnail_supported": thumb}
+
+
+_PLATE = _entry("0", "C:/out/plate.png", "plate", "image/png")
+_RUN = _entry("1", "C:/out/run.json", "run", "application/json", thumb=False)
+
+
+async def test_fetch_artifact_downloads_through_the_server(monkeypatch):
+    import base64
+    fake = _ArtifactClient([_PLATE, _RUN])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    image = await workflow.daz_fetch_artifact("job-1", "plate")
+    assert image.type == "image" and image.mimeType == "image/png"
+    assert base64.b64decode(image.data) == b"bytes-of-0"
+    doc = await workflow.daz_fetch_artifact("job-1", 1)
+    assert doc.type == "resource" and doc.resource.text == "bytes-of-1"
+    assert ("download", "0") in fake.calls and ("download", "1") in fake.calls
+
+
+async def test_fetch_artifact_rejects_undeclared_paths(monkeypatch):
+    fake = _ArtifactClient([_PLATE])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="not in job.*declared: plate"):
+        await workflow.daz_fetch_artifact("job-1", "C:/secret.txt")
+    assert not [c for c in fake.calls if c[0] == "download"]
+
+
+async def test_fetch_artifact_thumbnail(monkeypatch):
+    fake = _ArtifactClient([_PLATE, _RUN])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    thumb = await workflow.daz_fetch_artifact("job-1", 0, thumbnail=128)
+    assert thumb.type == "image" and ("thumbnail", "0", 128) in fake.calls
+    with pytest.raises(ToolError, match="cannot make a thumbnail"):
+        await workflow.daz_fetch_artifact("job-1", 1, thumbnail=128)
+    with pytest.raises(ToolError, match="16-1024"):
+        await workflow.daz_fetch_artifact("job-1", 0, thumbnail=4)
+
+
+async def test_fetch_artifact_respects_the_server_trust_boundary(monkeypatch, tmp_path):
+    outside = tmp_path / "plate.png"
+    outside.write_bytes(b"x")  # readable locally, but the server refuses it
+    fake = _ArtifactClient([_entry("0", str(outside), "plate", "image/png", available=False)])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="allowed artifact folders"):
+        await workflow.daz_fetch_artifact("job-1")
+
+
+async def test_fetch_artifact_refuses_huge_files_but_offers_a_thumbnail(monkeypatch):
+    fake = _ArtifactClient([_entry("0", "C:/out/big.png", "big", "image/png", size=50 << 20)])
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="thumbnail=512"):
+        await workflow.daz_fetch_artifact("job-1")
+
+
+async def test_fetch_artifact_falls_back_to_local_files_on_old_plugins(monkeypatch, tmp_path):
+    import dazpy.exceptions as daz_exc
     image_path = tmp_path / "plate.png"
     image_path.write_bytes(b"not-a-real-png")
-    report_path = tmp_path / "manifest.json"
-    report_path.write_text("{}", encoding="utf-8")
+    fake = _ArtifactClient([], listing_error=daz_exc.ServerResponseError(
+        "no route", 404, error_code="ROUTE_NOT_FOUND"))
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
 
     async def status(_request_id):
-        return {
-            "observation": {
-                "output_manifest": {
-                    "outputs": [
-                        {"path": str(image_path), "kind": "image", "label": "plate"},
-                        {"path": str(report_path), "kind": "manifest", "label": "run"},
-                    ]
-                }
-            }
-        }
+        return {"observation": {"output_manifest": {"outputs": [
+            {"path": str(image_path), "kind": "image", "label": "plate"}]}}}
 
     monkeypatch.setattr(workflow, "daz_get_request_status", status)
     assert isinstance(await workflow.daz_fetch_artifact("job-1", "plate"), Image)
-    assert isinstance(await workflow.daz_fetch_artifact("job-1", 1), File)
-    with pytest.raises(ToolError, match="not in job"):
-        await workflow.daz_fetch_artifact("job-1", str(tmp_path / "secret.txt"))
+
+
+async def test_fetch_artifact_unknown_job(monkeypatch):
+    import dazpy.exceptions as daz_exc
+    fake = _ArtifactClient([], listing_error=daz_exc.ServerResponseError(
+        "nope", 404, error_code="REQUEST_NOT_FOUND"))
+    monkeypatch.setattr(workflow, "get_async_daz_client", lambda: fake)
+    with pytest.raises(ToolError, match="unknown to DAZ Studio"):
+        await workflow.daz_fetch_artifact("job-x")
 
 
 # --- desktop profile: compact plus direct script authoring and read-only scene tools ---
@@ -199,6 +283,7 @@ DESKTOP_EXTRA = {
     "daz_list_cameras",
     "daz_list_lights",
     "daz_get_render_settings",
+    "daz_undo",
 }
 
 
@@ -231,6 +316,40 @@ def test_unknown_profile_names_every_choice():
     assert "compact, desktop, expert" in result.stderr
 
 
+def test_domain_profile_adds_only_that_domain():
+    from daz_mcp_server._profile import domain_tool_names
+    compact = set(_profile_snapshot("compact")["tools"])
+    render = set(_profile_snapshot("compact,render")["tools"])
+    assert render == compact | (domain_tool_names("render") & render)
+    assert "daz_render_async" in render and "daz_set_property" not in render
+    desktop_camera = set(_profile_snapshot("desktop,camera")["tools"])
+    assert "daz_orbit_camera_around" in desktop_camera and "daz_execute" in desktop_camera
+
+
+def test_domains_alone_imply_compact():
+    snapshot = _profile_snapshot("render")
+    assert snapshot["profile"] == "compact,render"
+    assert DEFAULT_TOOLS < set(snapshot["tools"])
+
+
+def test_every_expert_tool_belongs_to_a_domain_or_the_base_profiles():
+    from daz_mcp_server._profile import DOMAINS, domain_tool_names
+    covered = set(_profile_snapshot("desktop")["tools"]).union(
+        *(domain_tool_names(d) for d in DOMAINS))
+    assert set(_profile_snapshot("expert")["tools"]) <= covered
+
+
+def test_unknown_domain_names_every_domain():
+    env = os.environ.copy()
+    env["DAZ_MCP_PROFILE"] = "compact,nope"
+    result = subprocess.run(
+        [sys.executable, "-c", "import daz_mcp_server.server"],
+        capture_output=True, text=True, env=env,
+    )
+    assert result.returncode != 0
+    assert "render" in result.stderr and "cinematic" in result.stderr
+
+
 def test_profiles_resource_describes_desktop():
     text = workflow.daz_profiles_resource()
     assert "DAZ_MCP_PROFILE=desktop" in text
@@ -239,11 +358,21 @@ def test_profiles_resource_describes_desktop():
         assert f"`{name}`" in text, name
 
 
+def test_profiles_resource_lists_every_desktop_tool():
+    """The text is generated from the registered tags, not hand-kept (a4m.18)."""
+    desktop = set(_profile_snapshot("desktop")["tools"])
+    text = workflow.daz_profiles_resource()
+    for name in sorted(desktop - DEFAULT_TOOLS):
+        assert f"`{name}`" in text, name
+    assert f"{len(desktop - DEFAULT_TOOLS)} extra tools" in text
+
+
 class _FakeAsyncClient:
     def __init__(self):
         self.submitted = []
 
-    async def execute_async_submit(self, script, args=None, *, report_file=None):
+    async def execute_async_submit(self, script, args=None, *, report_file=None,
+                                   idempotency_key=None):
         self.submitted.append((script, args, report_file))
         return "job-9"
 
