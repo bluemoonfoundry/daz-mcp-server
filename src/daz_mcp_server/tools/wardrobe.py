@@ -1,9 +1,11 @@
 """Wardrobe tools: fitting, unfitting, and inspecting clothing/hair items."""
 from __future__ import annotations
 
-from typing import Any
+import time
+from collections.abc import Callable
+from typing import Any, TypeVar
 
-from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError
+from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError, StudioBusyError
 from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
@@ -62,7 +64,7 @@ async def _dforce_tool(fn: Any) -> dict[str, Any]:
 
 async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                   include_morphs: bool, apply_current_pose: bool,
-                  scale_factor: float) -> dict[str, Any]:
+                  scale_factor: float, include_hidden: bool = False) -> dict[str, Any]:
     """FBX/OBJ export of the named nodes (or the whole scene) via dazpy."""
     if not output_path:
         raise ToolError("output_path is required")
@@ -86,9 +88,14 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                    "IncludeMorphs": include_morphs, "Pose": apply_current_pose,
                    "IncludeAnimations": apply_current_pose,
                    "SelectedRootsOnly": bool(node_labels)}
-        export = scene.export_fbx if kind == "fbx" else scene.export_obj
         try:
-            export(output_path, selected_only=bool(node_labels), options=options)
+            if kind == "fbx":
+                scene.export_fbx(output_path, selected_only=bool(node_labels), options=options)
+            else:
+                # IgnoreInvisible drives both skipping hidden nodes and
+                # removeHiddenFacets() on every mesh (fork Bug 39).
+                scene.export_obj(output_path, selected_only=bool(node_labels),
+                                 ignore_invisible=not include_hidden, options=options)
         except DazError as e:
             raise ToolError(str(e)) from e
         return {"success": True, "format": "Filmbox" if kind == "fbx" else "Wavefront Object",
@@ -98,6 +105,21 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
                 "apply_current_pose": apply_current_pose, "scale_factor": scale_factor}
 
     return await run_tool(_run)
+
+
+_T = TypeVar("_T")
+
+
+def _when_studio_answers(fn: Callable[[], _T], timeout: float = 15.0) -> _T:
+    """Call *fn*, retrying while Studio reports its main thread busy."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return fn()
+        except StudioBusyError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -240,18 +262,31 @@ async def daz_run_transfer_utility(
         - success: true on success
         - source: confirmed source node label
         - target: confirmed target node label
+        - target_class: the target's class after the transfer (a plain mesh
+          becomes ``DzFigure`` when binding is transferred)
+        - follow_target: the source label when the target is now fitted to
+          it, else null
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
         source = scene.resolve_node(source_label)
         target = scene.resolve_node(target_label)
+        src, dst = source.describe().label, target.describe().label
         scene.transfer_utility(
             source, target, binding=transfer_binding, morphs=transfer_morphs,
             uvs=transfer_uvs, material_groups=transfer_material_groups,
             face_groups=transfer_face_groups, fit_to_figure=fit_to_figure,
             parent_to_figure=parent_to_figure, merge_hierarchies=merge_hierarchies)
-        return {"success": True, "source": source.describe().label,
-                "target": target.describe().label}
+        # doTransfer() can rebuild the target as a new DzFigure with a new
+        # elementID, so the handle above goes stale, and Studio's main thread
+        # stays busy for a moment after it returns (fork Bug 43). Look the
+        # nodes up again by label once Studio answers.
+        after = _when_studio_answers(lambda: scene.resolve_node(dst).describe())
+        fitted = _when_studio_answers(
+            lambda: scene.resolve_node(src).fitted_item_info())
+        follows = any(i.element_id == after.element_id for i in fitted)
+        return {"success": True, "source": src, "target": after.label,
+                "target_class": after.type, "follow_target": src if follows else None}
 
     return await _dforce_tool(_run)
 
@@ -741,6 +776,7 @@ async def daz_export_obj(
     node_labels: list[str] | None = None,
     apply_current_pose: bool = True,
     scale_factor: float = 1.0,
+    include_hidden: bool = False,
 ) -> dict[str, Any]:
     """Export scene nodes to a Wavefront OBJ file via DAZ Studio's OBJ exporter.
 
@@ -760,6 +796,11 @@ async def daz_export_obj(
         apply_current_pose: Whether to export the geometry in the current
             frame's posed state (default True).
         scale_factor: Uniform scale applied to exported geometry (default 1.0).
+        include_hidden: Export faces hidden in the Geometry Editor (default
+            False, the exporter's own default, drops them silently, so a figure
+            with body parts hidden under clothing comes out with holes). The
+            exporter ties this to invisible nodes, so True also exports nodes
+            hidden in the viewport.
 
     Returns:
         Dict with keys:
@@ -768,12 +809,13 @@ async def daz_export_obj(
         - output_path: path written
         - exported_nodes: list of node labels included in the export
         - node_count: number of exported nodes
-        - apply_current_pose, scale_factor: echoed settings
+        - apply_current_pose, scale_factor, include_hidden: echoed settings
 
     Notes:
         OBJ does not support morph targets or animations.  Use ``daz_export_fbx``
         when you need those features.  Raises ToolError if the OBJ exporter is
         not installed.
     """
-    return await _export("obj", output_path, node_labels, False,
-                         apply_current_pose, scale_factor)
+    result = await _export("obj", output_path, node_labels, False,
+                           apply_current_pose, scale_factor, include_hidden)
+    return {**result, "include_hidden": include_hidden}

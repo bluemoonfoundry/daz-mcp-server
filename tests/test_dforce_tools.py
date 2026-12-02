@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from dazpy import NodeInfo
-from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError
+from dazpy import FittedItem, NodeInfo
+from dazpy.exceptions import (
+    DazError,
+    NodeNotFoundError,
+    PropertyNotFoundError,
+    StudioBusyError,
+)
 from fastmcp.exceptions import ToolError
 
 from daz_mcp_server.tools import wardrobe
@@ -18,6 +23,10 @@ class FakeNode:
         self.weights = None
         self.frozen = None
         self.calls = []
+        self.fitted = []
+
+    def fitted_item_info(self):
+        return [FittedItem(n.label, n.label, "clothing", n.eid) for n in self.fitted]
 
     def describe(self):
         return NodeInfo(self.label, self.label, "DzFigure", self.eid, None, 0)
@@ -69,6 +78,9 @@ class FakeScene:
         self.transfers = []
 
     def resolve_node(self, ref):
+        if getattr(self, "busy", 0):
+            self.busy -= 1
+            raise StudioBusyError("DAZ Studio's main thread is busy; please retry shortly")
         if ref not in self.nodes:
             raise NodeNotFoundError(f"Node not found: {ref!r}")
         return self.nodes[ref]
@@ -80,6 +92,14 @@ class FakeScene:
         if target.label == "Box":
             raise DazError("Transfer Utility: doTransfer() returned false")
         self.transfers.append((source.label, target.label, flags))
+        # Studio rebuilds the target with a new elementID; the old handle is stale,
+        # and the next call meets a busy main thread (fork Bug 43).
+        rebuilt = FakeNode(target.label, target.eid + 1)
+        self.nodes[target.label] = rebuilt
+        if flags["fit_to_figure"]:
+            source.fitted.append(rebuilt)
+        target.label = None
+        self.busy = 1
 
 
 @pytest.fixture()
@@ -151,6 +171,7 @@ async def test_transfer_utility(scene):
     assert (src, dst) == ("Genesis 9", "Dress")
     assert flags["binding"] and flags["morphs"] and flags["uvs"] and flags["fit_to_figure"]
     assert not flags["merge_hierarchies"]
-    assert r == {"success": True, "source": "Genesis 9", "target": "Dress"}
+    assert r == {"success": True, "source": "Genesis 9", "target": "Dress",
+                 "target_class": "DzFigure", "follow_target": "Genesis 9"}
     with pytest.raises(ToolError, match="doTransfer"):
         await wardrobe.daz_run_transfer_utility("Genesis 9", "Box")

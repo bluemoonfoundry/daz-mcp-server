@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from fastmcp.exceptions import ToolError
 
@@ -43,8 +44,12 @@ def extract_preset_map_paths(preset_path: str) -> list[str]:
 
     def walk(obj: Any) -> None:
         if isinstance(obj, str):
-            base = obj.split("#", 1)[0].replace("\\", "/")
-            if _MAP_EXT.search(base) and base not in seen:
+            # DSON stores paths URL-encoded ("%20" for a space): decode, or a map
+            # that exists on disk is reported missing. A bare file name is an
+            # image_library id/name/label, not a path; checking it made every
+            # stock preset with an image library look broken (fork Bug 23).
+            base = unquote(obj.split("#", 1)[0]).replace("\\", "/")
+            if "/" in base and _MAP_EXT.search(base) and base not in seen:
                 seen.add(base)
                 found.append(base)
         elif isinstance(obj, dict):

@@ -241,6 +241,10 @@ async def test_export_selected_nodes(scene):
 async def test_export_whole_scene_and_errors(scene):
     r = await wardrobe.daz_export_obj("C:/out/a.obj")
     assert scene.exports[0][2]["selected_only"] is False and r["format"] == "Wavefront Object"
+    assert scene.exports[0][2]["ignore_invisible"] is True and r["include_hidden"] is False
+    # include_hidden clears IgnoreInvisible so Geometry-Editor-hidden faces stay (fork Bug 39).
+    r = await wardrobe.daz_export_obj("C:/out/h.obj", include_hidden=True)
+    assert scene.exports[1][2]["ignore_invisible"] is False and r["include_hidden"] is True
     with pytest.raises(ToolError, match="None of the specified nodes"):
         await wardrobe.daz_export_obj("C:/out/b.obj", ["Ghost"])
     with pytest.raises(ToolError, match="failed"):

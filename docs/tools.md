@@ -1280,7 +1280,8 @@ Args:
     node_label: Display label or internal name of the node (e.g., "Genesis 9").
     include_zero: If True, return all morphs including those set to 0.
                   If False (default), only return morphs with non-zero values
-                  (currently active morphs).
+                  (currently active morphs). To find a morph by name, use
+                  ``daz_search_morphs``, which includes zero values by default.
 
 Returns:
   - morphs: List of morph objects with:
@@ -1301,7 +1302,7 @@ Returns:
 | `node_label` | str |  | yes |
 | `obj_path` | str |  | yes |
 | `morph_name` | str \| null | `None` |  |
-| `load_mode` | str | `'EntireFigure'` |  |
+| `load_mode` | str | `'Auto'` |  |
 | `overwrite_mode` | str | `'MakeUnique'` |  |
 | `mirroring` | str | `'DoNotMirror'` |  |
 | `scale` | float | `1.0` |  |
@@ -1342,10 +1343,12 @@ Args:
     morph_name: New dial name (default: from the file name). Must not exist
         yet: a name collision opens a blocking rename dialog in Studio
         whatever ``overwrite_mode`` says, so check ``daz_search_morphs``.
-    load_mode: ``EntireFigure`` (default; legacy figures only),
-        ``SelectedNodes``, ``PrimaryNode`` (the only mode for props),
-        ``SingleSkinFigure`` or ``SingleSkinFigureFromGraft`` (single-skin
-        figures only).
+    load_mode: ``Auto`` (default: the first of ``SingleSkinFigure``,
+        ``EntireFigure``, ``PrimaryNode`` the node accepts, so Genesis 8/9,
+        legacy figures and props all work), ``EntireFigure`` (legacy
+        figures only), ``SelectedNodes``, ``PrimaryNode`` (the only mode for
+        props), ``SingleSkinFigure`` or ``SingleSkinFigureFromGraft``
+        (single-skin figures only).
     overwrite_mode: ``MakeUnique`` (default), ``DeltasAndERCLinks`` or
         ``DeltasOnly``.
     mirroring: ``DoNotMirror`` (default), or ``{X,Y,Z}Swap``,
@@ -1376,7 +1379,8 @@ Args:
     only_errors_or_warnings: Log only errors and warnings (default True).
 
 Returns:
-    success, node, file, morphName (the name used), loadMode,
+    success, node, file, morphName (the name used), loadMode (the mode
+    used; with ``Auto``, the one it picked),
     overwriteMode, mirroring, controlProperty (or null) and log.
 ```
 
@@ -1604,7 +1608,7 @@ Returns:
 |---|---|---|---|
 | `node_label` | str |  | yes |
 | `pattern` | str |  | yes |
-| `include_zero` | bool | `False` |  |
+| `include_zero` | bool | `True` |  |
 
 ```text
 Search for morphs matching a name pattern.
@@ -1617,8 +1621,10 @@ Args:
     node_label: Display label or internal name of the node (e.g., "Genesis 9").
     pattern: Substring to search for in morph label or name (case-insensitive).
              Examples: "smile", "head", "muscle", "express"
-    include_zero: If True, return all matching morphs including zero values.
-                  If False (default), only return matching morphs that are active.
+    include_zero: If True (default), return every matching morph, including
+                  those at 0, so a search finds a morph whether or not it
+                  is dialled. If False, only matching morphs that are
+                  active (non-zero).
 
 Returns:
   - morphs: List of matching morph objects with:
@@ -4622,6 +4628,7 @@ Notes:
 | `node_labels` | list[str] \| null | `None` |  |
 | `apply_current_pose` | bool | `True` |  |
 | `scale_factor` | float | `1.0` |  |
+| `include_hidden` | bool | `False` |  |
 
 ```text
 Export scene nodes to a Wavefront OBJ file via DAZ Studio's OBJ exporter.
@@ -4642,6 +4649,11 @@ Args:
     apply_current_pose: Whether to export the geometry in the current
         frame's posed state (default True).
     scale_factor: Uniform scale applied to exported geometry (default 1.0).
+    include_hidden: Export faces hidden in the Geometry Editor (default
+        False, the exporter's own default, drops them silently, so a figure
+        with body parts hidden under clothing comes out with holes). The
+        exporter ties this to invisible nodes, so True also exports nodes
+        hidden in the viewport.
 
 Returns:
     Dict with keys:
@@ -4650,7 +4662,7 @@ Returns:
     - output_path: path written
     - exported_nodes: list of node labels included in the export
     - node_count: number of exported nodes
-    - apply_current_pose, scale_factor: echoed settings
+    - apply_current_pose, scale_factor, include_hidden: echoed settings
 
 Notes:
     OBJ does not support morph targets or animations.  Use ``daz_export_fbx``
@@ -4961,6 +4973,10 @@ Returns:
     - success: true on success
     - source: confirmed source node label
     - target: confirmed target node label
+    - target_class: the target's class after the transfer (a plain mesh
+      becomes ``DzFigure`` when binding is transferred)
+    - follow_target: the source label when the target is now fitted to
+      it, else null
 ```
 
 ### `daz_set_dforce_influence_weights`

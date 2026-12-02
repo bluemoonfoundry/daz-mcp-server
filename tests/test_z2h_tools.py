@@ -33,6 +33,21 @@ class FakeNode:
                                "Smile" if "control_property_name" in options else None, "")
 
 
+class FakeProbeClient:
+    """Answers the load-mode probe with a fixed mode ("" = none accepted)."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.calls = []
+
+    def execute(self, script, args):
+        self.calls.append(args)
+
+        class R:
+            value = self.mode
+        return R()
+
+
 class FakeScene:
     def __init__(self):
         self.nodes = {"Genesis 9": FakeNode("Genesis 9"), "Ctl": FakeNode("Ctl")}
@@ -58,6 +73,9 @@ def scene(monkeypatch):
     s = FakeScene()
     for mod in (content, hair, morph):
         monkeypatch.setattr(mod, "get_scene", lambda: s)
+    probe = FakeProbeClient("SingleSkinFigure")
+    monkeypatch.setattr(morph, "get_daz_client", lambda: probe)
+    s.probe = probe
     return s
 
 
@@ -109,6 +127,21 @@ async def test_load_morph_pro_options_and_control_gating(scene):
         await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj", load_mode="Bogus")
     with pytest.raises(ToolError, match="control_property_name is required"):
         await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj", create_control_property=True)
+
+
+async def test_load_morph_pro_auto_load_mode(scene):
+    r = await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj")
+    _, _, _, opts = scene.nodes["Genesis 9"].calls[0]
+    assert opts["load_mode"] == "SingleSkinFigure" and r["loadMode"] == "SingleSkinFigure"
+    assert [m[0] for m in scene.probe.calls[0]["modes"]] == [
+        "SingleSkinFigure", "EntireFigure", "PrimaryNode"]
+    # An explicit mode skips the probe.
+    await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj", load_mode="PrimaryNode")
+    assert len(scene.probe.calls) == 1
+    assert scene.nodes["Genesis 9"].calls[1][3]["load_mode"] == "PrimaryNode"
+    scene.probe.mode = ""
+    with pytest.raises(ToolError, match="pass load_mode explicitly"):
+        await morph.daz_load_morph_pro("Genesis 9", "C:/m.obj")
 
 
 async def test_list_strand_hair_nodes(scene):

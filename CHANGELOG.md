@@ -11,6 +11,19 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `daz_load_morph_pro` defaults to `load_mode="Auto"`: it probes which of
+  `SingleSkinFigure`, `EntireFigure` and `PrimaryNode` Morph Loader Pro accepts
+  for the node and loads with that one, returning it as `loadMode`. The old
+  `EntireFigure` default failed on Genesis 3/8/9 and on props. Harvested from
+  the BlackByteDE fork (bacb15f). (daz-mcp-server-949.1)
+- `daz_search_morphs` defaults to `include_zero=True`, so a search finds a morph
+  that exists but is set to 0; `daz_list_morphs` keeps `False`. Fork Bug 42.
+  (daz-mcp-server-949.1)
+- `daz_export_obj` takes `include_hidden`: True clears the exporter's
+  `IgnoreInvisible`, which otherwise drops faces hidden in the Geometry Editor
+  (live: 483 hidden base faces on Genesis 8 Female cost 1,932 faces at SubD 1).
+  Fork Bug 39. (daz-mcp-server-949.1)
+
 - `DAZ_TIMEOUT` now defaults to 45 s, above the plugin's 30 s main-thread queue
   timeout, so a call stuck behind a running script gets the plugin's
   `STUDIO_BUSY` answer instead of a bare timeout. The timeout error now says
@@ -389,6 +402,16 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
   tools).
 
 ### Fixed
+
+- `daz_apply_material_preset` refused stock presets that load fine: the
+  missing-maps preflight did not decode DSON's percent-encoded paths (`%20`)
+  and treated `image_library` ids (`"X.jpg"`) as file paths. Fork Bug 23.
+  (daz-mcp-server-949.1)
+- `daz_run_transfer_utility` reported an error after a successful transfer:
+  Studio rebuilds the target as a new `DzFigure` with a new elementID and stays
+  busy for a moment, so reading the target back failed. It now looks the nodes
+  up again by label once Studio answers, and returns `target_class` and
+  `follow_target`. Fork Bug 43. (daz-mcp-server-949.1)
 
 - `daz_create_geometry_shell` and `daz_create_strand_hair` (with
   `auto_confirm`) failed on DAZ Studio 4 and left Studio's modal "Create
