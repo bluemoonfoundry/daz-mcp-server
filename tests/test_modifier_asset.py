@@ -223,3 +223,51 @@ class TestFindSavedModifierFiles:
         found = _find_saved_modifier_files(str(tmp_path), "me", "Mine",
                                            [{"name": "Old", "label": "Old"}], since=9e12)
         assert not found
+
+
+POSE = "/scripts/vangard-save-pose-preset/execute"
+
+
+class TestSavePosePreset:
+    async def test_payload_and_stats(self, mock_daz, tmp_path):
+        import gzip as _gzip
+
+        from daz_mcp_server.tools.content import daz_save_pose_preset
+
+        duf = tmp_path / "Walk.duf"
+
+        def save(request):
+            save.args = json.loads(request.content)["args"]
+            doc = {"scene": {"animations": [{"url": "a", "keys": [[0, 1], [1, 2]]},
+                                            {"url": "b", "keys": [[0, 3]]}]}}
+            duf.write_bytes(_gzip.compress(json.dumps(doc).encode()))
+            return _ok({"success": True, "figure": "G8F", "outputPath": duf.as_posix()})
+
+        mock_daz.post(POSE).mock(side_effect=save)
+        r = await daz_save_pose_preset("G8F", str(tmp_path / "Walk.json"), start_frame=0,
+                                       end_frame=10)
+        assert save.args["outputPath"].endswith("Walk.duf")
+        assert save.args["startFrame"] == 0 and save.args["endFrame"] == 10
+        assert save.args["overwrite"] is False and "compressOutput" not in save.args
+        assert (r["channels"], r["animatedChannels"], r["maxKeys"]) == (2, 1, 2)
+
+    async def test_bad_range_refused_before_studio(self, mock_daz):
+        from daz_mcp_server.tools.content import daz_save_pose_preset
+
+        route = mock_daz.post(POSE)
+        with pytest.raises(ToolError, match="before start_frame"):
+            await daz_save_pose_preset("G8F", "C:/x.duf", start_frame=5, end_frame=2)
+        assert not route.called
+
+    async def test_empty_preset_raises(self, mock_daz, tmp_path):
+        from daz_mcp_server.tools.content import daz_save_pose_preset
+
+        duf = tmp_path / "Empty.duf"
+
+        def save(_request):
+            duf.write_text(json.dumps({"scene": {"animations": []}}))
+            return _ok({"success": True, "figure": "G8F", "outputPath": duf.as_posix()})
+
+        mock_daz.post(POSE).mock(side_effect=save)
+        with pytest.raises(ToolError, match="no channels"):
+            await daz_save_pose_preset("G8F", str(duf), current_frame_only=True)

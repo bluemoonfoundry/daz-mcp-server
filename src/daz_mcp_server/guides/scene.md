@@ -41,6 +41,10 @@ Use these for 5-10x speedup when changing 3+ items:
   so they load with the item everywhere. Headless (any OS, Studio 4.24 or 6); the node must be
   backed by a saved asset (`daz_save_prop_asset`). `use_ui_automation=True` drives Studio 6's
   dialog instead.
+- `daz_save_pose_preset`: Save a figure's pose as a Pose Preset (`.duf`), headless — File >
+  Save As > Pose Preset. Default: the scene's animated range; `current_frame_only=True` for a
+  static pose; `start_frame`/`end_frame`, `overwrite`, `thumbnail`. Load it with
+  `daz_load_file` on a selected figure. (`daz_save_pose` writes JSON for `daz_load_pose`.)
 
 ## Materials
 - `daz_list_materials`, `daz_get_material`: Inspect surfaces on a node.

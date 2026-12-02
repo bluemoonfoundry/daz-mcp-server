@@ -23,6 +23,7 @@ its exact arguments and values.
 - `daz_interactive_pose`: Two-character poses: `face-each-other`, `hug`, `shoulder-arm`, `handshake`.
 - `daz_reset_pose`: Clear all pose values to default.
 - `daz_save_pose` / `daz_load_pose`: Save/restore figure poses to/from file.
+- `daz_save_pose_preset`: Save the pose (or an animated range) as a Content Library Pose Preset.
 
 ## Wardrobe & dForce
 - `daz_list_fitted_items`: See what clothing/hair is fitted to a figure.

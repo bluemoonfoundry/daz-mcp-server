@@ -61,6 +61,12 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_save_pose_preset`: save a figure's pose as a Content Library Pose
+  Preset, headless through `DzPoseAssetFilter.doSave()`. By default the
+  scene's animated range; `current_frame_only`, `start_frame` / `end_frame`,
+  `include_morphs`, `bypass_filter`, `overwrite`, `compress` and `thumbnail`.
+  Reports the channels written. Harvested from the BlackByteDE fork
+  (46ea3c7), with an overwrite guard added. (daz-mcp-server-949.5)
 - `daz_render_asset_thumbnail` writes the Content Library thumbnails for an
   asset `.duf` (`<name>.duf.png` 91 px and `<name>.tip.png` 256 px, transparent
   background) with a Viewport-engine render from a temporary camera, then

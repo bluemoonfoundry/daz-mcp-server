@@ -22,7 +22,7 @@ BUDGETS = {
     "desktop": 34_000,
     # 262,000 before the BlackByteDE fork harvest (daz-mcp-server-949), which adds
     # expert-only tools; set from its measured size, with a little headroom.
-    "expert": 264_000,
+    "expert": 266_500,
 }
 
 

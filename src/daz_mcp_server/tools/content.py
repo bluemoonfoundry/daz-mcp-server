@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import gzip
 import json as _json
 import os
 import time
@@ -631,3 +632,79 @@ async def daz_save_modifier_asset(
         "morphs": ui["ticked"],
         "files": files,
     }
+
+
+def _pose_preset_stats(path: Path) -> dict[str, int]:
+    """Count the channels in a written pose preset (gzip or plain DSON)."""
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    channels = _json.loads(raw).get("scene", {}).get("animations", [])
+    keys = [len(c.get("keys", [])) for c in channels]
+    return {"channels": len(channels), "animatedChannels": sum(1 for n in keys if n > 1),
+            "maxKeys": max(keys, default=0)}
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_save_pose_preset(
+    figure_label: str,
+    output_path: str,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    current_frame_only: bool = False,
+    include_morphs: bool = True,
+    bypass_filter: bool = False,
+    overwrite: bool = False,
+    compress: bool | None = None,
+    thumbnail: bool = False,
+) -> dict[str, Any]:
+    """Save a figure's pose as a Content-Library Pose Preset (.duf).
+
+    Headless File > Save As > Pose Preset (``DzPoseAssetFilter``). By default
+    the scene's animated range, like the dialog's Animated Range; the channels
+    match a dialog save. Unlike daz_save_pose (JSON for daz_load_pose), the
+    preset loads in Studio's Content Library: daz_load_file on a selected
+    figure.
+
+    Args:
+        figure_label: Label, name, elementID or Parent/Label of the figure.
+        output_path: Absolute path; the extension becomes ``.duf``.
+        start_frame: First frame (default: the scene range's start).
+        end_frame: Last frame, inclusive (default: the scene range's end).
+        current_frame_only: Save only the current frame (a static pose).
+        include_morphs: Offer the figure's morphs too (default on; the filter
+            still drops non-pose morphs).
+        bypass_filter: Save every offered property, not just pose ones.
+        overwrite: Replace an existing file; otherwise it is refused.
+        compress: Compress the file (Studio default: on).
+        thumbnail: Also write the Content Library thumbnails of the figure.
+
+    Returns:
+        ``success``, ``figure``, ``outputPath``, ``overwrote``, ``startFrame``
+        / ``endFrame`` (null with current_frame_only), and when the file is
+        reachable from here ``channels``, ``animatedChannels``, ``maxKeys``.
+    """
+    if (not current_frame_only and start_frame is not None and end_frame is not None
+            and end_frame < start_frame):
+        raise ToolError(f"end_frame ({end_frame}) is before start_frame ({start_frame})")
+    duf = Path(output_path).with_suffix(".duf")
+    optional = {"startFrame": start_frame, "endFrame": end_frame, "compressOutput": compress}
+    payload: dict[str, Any] = {
+        "figureLabel": figure_label, "outputPath": duf.as_posix(),
+        "currentFrameOnly": current_frame_only, "includeMorphs": include_morphs,
+        "bypassFilter": bypass_filter, "overwrite": overwrite,
+        **{k: v for k, v in optional.items() if v is not None}}
+    result = await _execute_by_id("vangard-save-pose-preset", payload)
+    if duf.is_file():
+        stats = _pose_preset_stats(duf)
+        if stats["channels"] == 0:
+            raise ToolError(f"doSave succeeded, but {duf} has no channels: nothing on "
+                            f"'{result['figure']}' passed the Pose Preset filter")
+        result.update(stats)
+    if thumbnail:
+        try:
+            thumbs = await daz_render_asset_thumbnail([result["figure"]], result["outputPath"])
+            result["thumbnails"] = thumbs["files"]
+        except ToolError as exc:
+            result["thumbnailError"] = str(exc)
+    return result

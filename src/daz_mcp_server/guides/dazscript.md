@@ -348,6 +348,28 @@ f.doSave(s, "", "");   // path is ignored: <BaseDataPath>/data/<asset dir>/Morph
 Morphs from cloud-encrypted files are skipped silently. Found by the BlackByteDE fork;
 `daz_save_modifier_asset` uses it by default.
 
+### Pose Preset (`DzPoseAssetFilter`) — headless, confirmed live (4.24)
+Root = primary selection (select the figure, `RootLabel` ""). **`NodeNames` holds one
+sub-settings entry per node keyed by the skeleton's or a bone's NAME, whose String VALUES are
+property names** (morph names go under the skeleton's key). Offer every numeric property: the
+filter keeps what the dialog would, unless `BypassFilter` is set.
+
+```javascript
+var nn = new DzSettings();
+var bone = new DzSettings(); bone.setStringValue("0", "ZRotate"); /* ... */
+nn.setSettingsValue("rShldrBend", bone);
+var f = new DzPoseAssetFilter(), s = new DzFileIOSettings();
+f.getDefaultOptions(s);
+s.setBoolValue("RunSilent", true); s.setStringValue("RootLabel", "");
+s.setSettingsValue("NodeNames", nn);
+s.setBoolValue("SaveCurFrame", false);              // false = the range below
+s.setIntValue("StartFrame", 0); s.setIntValue("EndFrame", 10);   // frames, not ticks
+f.doSave(s, "C:/.../Presets/Poses/Wave.duf", "");    // 98 = no root/NodeNames empty, 528 = empty path
+```
+
+An "errCode 0 but empty .duf" means the `NodeNames` layout is wrong. Found by the BlackByteDE
+fork; `daz_save_pose_preset` uses it.
+
 **Fallback (`use_ui_automation=True`, Studio 6 only): drive the real GUI action's dialogs via Windows UI
 Automation** (`pywinauto`, Windows-only — see `daz_save_wearable_preset` /
 `_ui_automation.py`). Trigger `MainWindow.getActionMgr().findAction("DzWearablesAssetFilterAction")

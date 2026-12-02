@@ -134,7 +134,7 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `45.0` | Request timeout in seconds; keep it above the plugin's main-thread queue timeout (30 s by default) so a busy Studio answers `STUDIO_BUSY` before the client gives up |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 172 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 173 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous tools (`daz_render`, `daz_render_animation`, `daz_run_dforce_simulation`, `daz_recipe_render`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
@@ -630,7 +630,7 @@ daz-mcp-server/
 │       ├── animation.py       # Keyframes, timeline, frame range, per-frame geometry (8 tools)
 │       ├── material.py        # Materials: list, get, set, presets, copy (6 tools)
 │       ├── utility.py         # Status, execute, docs, validate, session stats (15 tools)
-│       ├── content.py         # Content browser, search, compatibility (10 tools)
+│       ├── content.py         # Content browser, search, compatibility (11 tools)
 │       ├── cinematic_camera.py      # Shot sequences, camera moves/paths, coverage, rigs, plans, focus (10 tools)
 │       ├── cinematic_performance.py # Scene from text, conversations, staging, timed expressions (7 tools)
 │       ├── cinematic_look.py        # Light animation, atmosphere, visual styles (4 tools)
@@ -647,7 +647,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (172 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (173 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors
