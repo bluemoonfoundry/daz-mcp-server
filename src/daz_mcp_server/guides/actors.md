@@ -28,6 +28,9 @@ its exact arguments and values.
 ## Wardrobe & dForce
 - `daz_list_fitted_items`: See what clothing/hair is fitted to a figure.
 - `daz_fit_clothing` / `daz_unfit_item`: Attach or detach clothing.
+- `daz_set_morph_projection`: Switch off (or report, or back on) the figure's morphs and JCMs
+  projected onto a fitted item; for rigid items such as head-weighted hair. Treat every part
+  that moves as one unit alike. `daz_fit_clothing(morph_projection=False)` does it while fitting.
 - `daz_run_dforce_simulation`: Run cloth physics simulation.
 - `daz_bake_simulation`: Bake sim results; `daz_set_dforce_property` to tune parameters.
 - `daz_get_figure_info`, `daz_set_subdivision`: Diagnostics and mesh LOD.

@@ -249,3 +249,110 @@ async def test_export_whole_scene_and_errors(scene):
         await wardrobe.daz_export_obj("C:/out/b.obj", ["Ghost"])
     with pytest.raises(ToolError, match="failed"):
         await wardrobe.daz_export_fbx("C:/out/fail.fbx")
+
+
+# --- morph projection (daz-mcp-server-949.6, harvested from fork 4a1604e) ---
+
+class FakeProjection:
+    """Stands in for _execute_by_id("vangard-morph-projection", ...)."""
+
+    def __init__(self, *results, busy=0):
+        self.results = list(results)
+        self.calls = []
+        self.busy = busy
+
+    async def __call__(self, script_id, args):
+        assert script_id == "vangard-morph-projection"
+        self.calls.append(args)
+        if self.busy:
+            self.busy -= 1
+            raise ToolError("DAZ Studio is busy: try again")
+        return {"results": [self.results.pop(0)]}
+
+
+def test_projection_script_recognises_projections_by_owner():
+    from daz_mcp_server._registry import _REGISTRY
+
+    script = _REGISTRY["vangard-morph-projection"][1]
+    assert "disableMorphProjection" in script and "removeModifier" in script
+    assert "assetUri.filePath" in script
+    # Wrappers of one property are not === on DS 4.24: compare the owner's elementID.
+    assert "owner.elementID !== tm.elementID" in script
+    assert "fp !== tm.getValueControl()" not in script
+    assert "clearGeneratedMorphs" not in script
+
+
+async def test_set_morph_projection_default_payload(monkeypatch):
+    fake = FakeProjection({"node": "Hair", "enabled": False, "removed_morphs": ["pJCM"]})
+    monkeypatch.setattr(wardrobe, "_execute_by_id", fake)
+    r = await wardrobe.daz_set_morph_projection(["Hair"])
+    assert r["results"][0]["removed_morphs"] == ["pJCM"]
+    assert fake.calls == [{"nodeLabels": ["Hair"], "enabled": False, "removeExisting": True}]
+
+
+async def test_set_morph_projection_report_only_and_empty(monkeypatch):
+    fake = FakeProjection({"node": "A"})
+    monkeypatch.setattr(wardrobe, "_execute_by_id", fake)
+    await wardrobe.daz_set_morph_projection(["A"], enabled=None, remove_existing=False)
+    assert fake.calls[0]["enabled"] is None and fake.calls[0]["removeExisting"] is False
+    with pytest.raises(ToolError, match="at least one"):
+        await wardrobe.daz_set_morph_projection([])
+
+
+async def test_fit_default_leaves_projection_alone(scene, monkeypatch):
+    fake = FakeProjection()
+    monkeypatch.setattr(wardrobe, "_execute_by_id", fake)
+    r = await wardrobe.daz_fit_clothing("Shirt", "Genesis 9")
+    assert fake.calls == [] and "morph_projection" not in r
+
+
+async def test_fit_without_projection_switches_off_first_and_cleans_up_after(scene, monkeypatch):
+    order = []
+    before = {"node": "Shirt", "target": None, "enabled": False, "projected_morphs": [],
+              "removed_morphs": []}
+    after = {"node": "Shirt", "target": "Genesis 9", "enabled": False, "projected_morphs": [],
+             "removed_morphs": ["FBMOld"]}
+    fake = FakeProjection(before, after, busy=0)
+
+    async def recording(script_id, args):
+        order.append("projection")
+        return await fake(script_id, args)
+
+    real_fit = FakeNode.fit_to
+    monkeypatch.setattr(FakeNode, "fit_to",
+                        lambda self, fig: (order.append("fit"), real_fit(self, fig))[1])
+    monkeypatch.setattr(wardrobe, "_execute_by_id", recording)
+    r = await wardrobe.daz_fit_clothing("Shirt", "Genesis 9", morph_projection=False)
+    assert order == ["projection", "fit", "projection"]
+    assert fake.calls[0] == {"nodeLabels": ["Shirt"], "enabled": False,
+                             "removeExisting": True, "allowUnfitted": True}
+    assert r["morph_projection"]["removed_morphs"] == ["FBMOld"]
+    assert r["morph_projection"]["target"] == "Genesis 9"
+
+
+async def test_fit_without_projection_retries_while_busy(scene, monkeypatch):
+    entry = {"node": "Shirt", "enabled": False, "removed_morphs": []}
+    fake = FakeProjection(entry, dict(entry))
+    calls = {"n": 0}
+
+    async def busy_once_after_fit(script_id, args):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise ToolError("DAZ Studio is busy loading background content")
+        return await fake(script_id, args)
+
+    monkeypatch.setattr(wardrobe, "_execute_by_id", busy_once_after_fit)
+    monkeypatch.setattr(wardrobe.asyncio, "sleep", _no_sleep)
+    r = await wardrobe.daz_fit_clothing("Shirt", "Genesis 9", morph_projection=False)
+    assert calls["n"] == 3 and "error" not in r["morph_projection"]
+
+
+async def test_fit_without_projection_on_a_prop_reports_the_error(scene, monkeypatch):
+    fake = FakeProjection({"node": "Shirt", "error": "not a figure"})
+    monkeypatch.setattr(wardrobe, "_execute_by_id", fake)
+    r = await wardrobe.daz_fit_clothing("Shirt", "Genesis 9", morph_projection=False)
+    assert len(fake.calls) == 1 and r["morph_projection"]["error"] == "not a figure"
+
+
+async def _no_sleep(_seconds):
+    return None

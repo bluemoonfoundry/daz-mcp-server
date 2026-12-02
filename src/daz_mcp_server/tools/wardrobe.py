@@ -1,15 +1,16 @@
 """Wardrobe tools: fitting, unfitting, and inspecting clothing/hair items."""
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
 from dazpy.exceptions import DazError, NodeNotFoundError, PropertyNotFoundError, StudioBusyError
 from fastmcp.exceptions import ToolError
 
 from .._annotations import CREATE, DESTRUCTIVE, EDIT, READ_ONLY
-from .._mcp import mcp
+from .._mcp import _execute_by_id, mcp
 from .._client import get_scene
 from .._errors import run_tool
 from .render import daz_wait_for_request
@@ -110,6 +111,20 @@ async def _export(kind: str, output_path: str, node_labels: list[str] | None,
 _T = TypeVar("_T")
 
 
+async def _when_studio_answers_async(
+    fn: Callable[[], Awaitable[_T]], timeout: float = 15.0,
+) -> _T:
+    """Await ``fn()``, retrying while Studio reports busy (deferred work after a fit)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return await fn()
+        except ToolError as exc:
+            if "busy" not in str(exc).lower() or time.monotonic() > deadline:
+                raise
+        await asyncio.sleep(0.5)
+
+
 def _when_studio_answers(fn: Callable[[], _T], timeout: float = 15.0) -> _T:
     """Call *fn*, retrying while Studio reports its main thread busy."""
     deadline = time.monotonic() + timeout
@@ -152,7 +167,9 @@ async def daz_list_fitted_items(figure_label: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=CREATE)
-async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, Any]:
+async def daz_fit_clothing(
+    clothing_label: str, figure_label: str, morph_projection: bool = True,
+) -> dict[str, Any]:
     """Fit a clothing or prop item to a base figure.
 
     For figure-based conforming clothing (items that are themselves a DzFigure),
@@ -165,6 +182,9 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
     Args:
         clothing_label: Display label of the clothing/prop node to fit.
         figure_label: Display label of the target base figure.
+        morph_projection: False switches off auto-follow morph projection on
+            the item before fitting (see daz_set_morph_projection), for rigid
+            items such as head-weighted hair.
 
     Returns:
         Dict with keys:
@@ -173,7 +193,21 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
         - figure: confirmed figure label
         - method: which API was used (``setFollowTarget``, ``followSkeleton``,
           or ``addNodeChild`` for the parenting fallback)
+        - morph_projection: with morph_projection=False, the item's
+          daz_set_morph_projection entry (``error`` for a prop)
     """
+    async def _projection_off() -> dict[str, Any] | None:
+        res = await _execute_by_id("vangard-morph-projection", {
+            "nodeLabels": [clothing_label], "enabled": False,
+            "removeExisting": True, "allowUnfitted": True})
+        return (res.get("results") or [None])[0]
+
+    projection = None
+    if not morph_projection:
+        # Before setFollowTarget(): the projection it queues runs deferred and
+        # ignores a switch set later in the same call.
+        projection = await _projection_off()
+
     def _run() -> dict[str, Any]:
         scene = get_scene()
         clothing = scene.resolve_node(clothing_label)
@@ -182,7 +216,59 @@ async def daz_fit_clothing(clothing_label: str, figure_label: str) -> dict[str, 
         return {"success": True, "clothing": clothing.describe().label,
                 "figure": figure.describe().label, "method": method}
 
-    return await run_tool(_run)
+    result = await run_tool(_run)
+    if projection is not None and "error" not in projection:
+        # Again with the target set: morphs projected by an earlier fit stay on
+        # an unfitted item and can only be recognised against the target
+        # (found live).
+        try:
+            after = await _when_studio_answers_async(_projection_off)
+            if after is not None:
+                after["removed_morphs"] = projection["removed_morphs"] + after["removed_morphs"]
+                projection = after
+        except ToolError as exc:
+            projection["error"] = f"leftover projected morphs not checked: {exc}"
+    if projection is not None:
+        result["morph_projection"] = projection
+    return result
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_set_morph_projection(
+    node_labels: list[str],
+    enabled: bool | None = False,
+    remove_existing: bool = True,
+) -> dict[str, Any]:
+    """Report or switch auto-follow morph projection on fitted items.
+
+    A fitted item that is itself a figure (clothing, hair) gets projected
+    copies of the figure's morphs: body shapes and pose-driven JCMs. On rigid
+    items such as head-weighted hair that bends parts with the neck pose and
+    makes long hair grow with body morphs. Switching it off sets
+    ``DzFollowingProjectionOptions.disableMorphProjection``, saved with the
+    item. Only projections are touched (scene-only morphs that follow the
+    same-named target morph), never the item's own or vendor fit morphs.
+    Treat every part that moves as one unit alike, or seams open.
+
+    Args:
+        node_labels: Fitted items (label, name, elementID or Parent/Label).
+        enabled: False (default) switches projection off, True back on (the
+            item is re-fitted; the new projection runs after the call), None
+            only reports.
+        remove_existing: With enabled=False, also remove the morphs already
+            projected (the switch alone leaves them deforming this session).
+
+    Returns:
+        ``results``, one per node: ``node``, ``target``, ``previous_enabled``,
+        ``enabled``, ``projected_morphs`` (still present), ``removed_morphs``,
+        ``reprojection_queued`` (enabled=True), or ``error`` for a node that
+        isn't a fitted figure (the others are still processed).
+    """
+    if not node_labels:
+        raise ToolError("node_labels must contain at least one node")
+    return await _execute_by_id("vangard-morph-projection", {
+        "nodeLabels": list(node_labels), "enabled": enabled,
+        "removeExisting": remove_existing})
 
 
 

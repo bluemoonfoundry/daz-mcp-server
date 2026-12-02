@@ -61,6 +61,13 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_set_morph_projection`: report, switch off (removing the morphs
+  already projected) or back on the auto-follow morph projection of fitted
+  items, for rigid items such as head-weighted hair. `daz_fit_clothing` takes
+  `morph_projection=False` to switch it off before fitting, and then removes
+  morphs left over from an earlier fit. Harvested from the BlackByteDE fork
+  (4a1604e); its check never matched on Studio 4.24 (property wrappers are
+  not `===`) and now compares owners by elementID. (daz-mcp-server-949.6)
 - `daz_save_pose_preset`: save a figure's pose as a Content Library Pose
   Preset, headless through `DzPoseAssetFilter.doSave()`. By default the
   scene's animated range; `current_frame_only`, `start_frame` / `end_frame`,

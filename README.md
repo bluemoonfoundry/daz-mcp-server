@@ -134,7 +134,7 @@ Configure the server via environment variables:
 | `DAZ_TIMEOUT` | `45.0` | Request timeout in seconds; keep it above the plugin's main-thread queue timeout (30 s by default) so a busy Studio answers `STUDIO_BUSY` before the client gives up |
 | `DAZ_API_TOKEN` | *(from file)* | API token for authentication |
 | `DAZ_CONTENT_BROWSER_URL` | `http://localhost:8080` | Content browser API URL (if using a separate content service) |
-| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 173 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
+| `DAZ_MCP_PROFILE` | `compact` | Model-facing surface: `compact` (11 workflow tools), `desktop` (compact plus 14 direct scripting, read-only scene and undo tools, for Claude Desktop) or `expert` (all 174 registered tools); add tool domains after a comma, e.g. `desktop,render` (see [Tool profiles](#tool-profiles)) |
 | `DAZ_MCP_SYNC_WAIT_SECONDS` | `300` | How long the synchronous tools (`daz_render`, `daz_render_animation`, `daz_run_dforce_simulation`, `daz_recipe_render`, ...) wait before returning an error that names the still-running request |
 
 ### Tool profiles
@@ -637,7 +637,7 @@ daz-mcp-server/
 │       ├── node_config.py           # Node configuration export/import (2 tools)
 │       ├── hair.py            # Strand-based hair (2 tools)
 │       ├── shell.py           # Geometry shells and their face-group visibility (4 tools)
-│       └── wardrobe.py        # Clothing, dForce, subdivision, export (16 tools)
+│       └── wardrobe.py        # Clothing, dForce, subdivision, export (17 tools)
 ├── tests/
 │   └── test_server.py         # Test suite with respx mocks
 ├── pyproject.toml             # Project config (version, dependencies)
@@ -647,7 +647,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (173 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (174 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

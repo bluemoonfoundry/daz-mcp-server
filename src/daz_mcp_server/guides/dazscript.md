@@ -200,6 +200,31 @@ for (var k in SomeObject) {
 return { methods: methods };
 ```
 
+### Auto-follow morph projection on fitted items — confirmed live (4.24 and 6)
+A fitted `DzFigure` (clothing, hair) gets projected copies of the target's active morphs:
+body shapes and pose-driven JCMs. On rigid head-weighted hair they move parts with the neck
+pose; body morphs make long hair "grow".
+
+```javascript
+item.getFollowingProjectionOptions().disableMorphProjection = true;   // saved with the item
+// Projected = BOTH: no .dsf (scene-local) AND follows the same-named target morph.
+var local = String(m.assetUri.filePath) === "";
+var fp = m.getValueControl().getFollowProperty();
+var tm = target.getObject().findModifier(m.getName());
+var projected = local && fp && tm && fp.getOwner().elementID === tm.elementID;
+// BROKEN on 4.24: fp === tm.getValueControl() (wrappers are never ===).
+// Vendor fit morphs (FBMHeight ... from the item's .dsf) follow the target too, but have a filePath.
+obj.removeModifier(m);   // the switch alone leaves existing projections deforming
+```
+
+- Projection runs deferred, after the script returns, for target morphs active at
+  `setFollowTarget()` time (and when a target morph is activated later). Set the switch before
+  fitting.
+- Unfitting leaves the projected morphs on the item; without a target they can't be told
+  apart, so check again after the re-fit.
+- Switching back on regenerates nothing until a re-fit (`setFollowTarget(null)`, then the target).
+- `DzFigure.clearGeneratedMorphs()` is no substitute (removed one of six in the fork's probe).
+
 ### Morph Loader Pro (`DzMorphLoader`) — confirmed live
 Requires the Morph Loader Pro plugin active in the running instance (`typeof DzMorphLoader
 !== "function"` if not). Two gotchas confirmed by live testing (round-tripped a hand-built
