@@ -301,7 +301,8 @@ async def daz_save_prop_asset(
     Asset via ``DzNodeSupportAssetFilter``: writes the ``.duf`` at
     ``output_path`` and the geometry/UV/rigging data under
     ``<content dir>/data/<vendor>/<product>/<item>/``. The asset then loads
-    like any library prop (daz_load_file). No thumbnail is written. For a
+    like any library prop (daz_load_file). It writes no thumbnail; run
+    daz_render_asset_thumbnail on the node afterwards. For a
     fit-to-figure Wearable Preset use daz_save_wearable_preset.
 
     Args:
@@ -343,6 +344,37 @@ async def daz_save_prop_asset(
                 "itemName": item_name or label}
 
     return await run_tool(_run)
+
+
+def _thumbnail_outputs(duf_path: str) -> list[dict[str, Any]]:
+    """The Content Library's thumbnail files for a ``.duf``: ``<name>.duf.png``
+    (91x91, list view) and ``<name>.tip.png`` (256x256, tooltip)."""
+    duf = duf_path.replace("\\", "/")
+    stem = duf[:-4] if duf.lower().endswith(".duf") else duf
+    return [{"path": f"{stem}.duf.png", "size": 91}, {"path": f"{stem}.tip.png", "size": 256}]
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_render_asset_thumbnail(node_labels: list[str], duf_path: str) -> dict[str, Any]:
+    """Render Content-Library thumbnails for an asset ``.duf``.
+
+    Writes ``<name>.duf.png`` (91 px) and ``<name>.tip.png`` (256 px) next to
+    ``duf_path`` (transparent background, replacing existing ones); asset saves
+    write none. A Viewport-engine render of only ``node_labels`` and their
+    children from a temporary 3/4 front camera; the scene is restored after.
+
+    Args:
+        node_labels: Label, name or elementID of each node; framed together.
+        duf_path: The asset's ``.duf`` path (need not exist yet).
+
+    Returns:
+        success, nodes, files (``{path, size}``), restoreErrors (normally empty).
+    """
+    if not node_labels:
+        raise ToolError("node_labels must name at least one node")
+    return await _execute_by_id(
+        "vangard-render-asset-thumbnail",
+        {"nodeLabels": node_labels, "outputs": _thumbnail_outputs(duf_path)})
 
 
 @mcp.tool(annotations=DESTRUCTIVE)

@@ -171,3 +171,20 @@ async def test_create_strand_hair_auto_confirm(monkeypatch):
     calls.clear()
     r = await hair.daz_create_strand_hair("Genesis 9")
     assert [c[0] for c in calls] == ["submit"] and r["request_id"] == "script-1"
+
+
+async def test_render_asset_thumbnail_outputs(monkeypatch):
+    calls = []
+
+    async def run(script_id, args):
+        calls.append((script_id, args))
+        return {"success": True, "files": args["outputs"]}
+
+    monkeypatch.setattr(content, "_execute_by_id", run)
+    await content.daz_render_asset_thumbnail(["Hat"], r"D:\Lib\Props\Hat.duf")
+    script_id, args = calls[0]
+    assert script_id == "vangard-render-asset-thumbnail" and args["nodeLabels"] == ["Hat"]
+    assert args["outputs"] == [{"path": "D:/Lib/Props/Hat.duf.png", "size": 91},
+                               {"path": "D:/Lib/Props/Hat.tip.png", "size": 256}]
+    with pytest.raises(ToolError, match="at least one node"):
+        await content.daz_render_asset_thumbnail([], "D:/Lib/Props/Hat.duf")

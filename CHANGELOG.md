@@ -42,6 +42,14 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_render_asset_thumbnail` writes the Content Library thumbnails for an
+  asset `.duf` (`<name>.duf.png` 91 px and `<name>.tip.png` 256 px, transparent
+  background) with a Viewport-engine render from a temporary camera, then
+  restores visibility, render settings, viewport camera and selection. No asset
+  save writes them. Harvested from the BlackByteDE fork (8be53bb); its node
+  comparison hid the subject on Studio 4.24 (script wrappers of one node are
+  not `===` there), so the script compares elementIDs. (daz-mcp-server-949.2)
+
 - `daz_get_performance_stats` is now in the compact profile and reports where a
   session's time went: a `session` block with `span_s`, `tool_busy_s`,
   `between_calls_s`, `tool_share_pct` and a per-call `timeline` (with the gap

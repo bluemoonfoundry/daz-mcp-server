@@ -262,10 +262,8 @@ async def daz_run_transfer_utility(
         - success: true on success
         - source: confirmed source node label
         - target: confirmed target node label
-        - target_class: the target's class after the transfer (a plain mesh
-          becomes ``DzFigure`` when binding is transferred)
-        - follow_target: the source label when the target is now fitted to
-          it, else null
+        - target_class: its class afterwards (a mesh becomes ``DzFigure``)
+        - follow_target: the source label if the target now follows it
     """
     def _run() -> dict[str, Any]:
         scene = get_scene()
@@ -796,11 +794,8 @@ async def daz_export_obj(
         apply_current_pose: Whether to export the geometry in the current
             frame's posed state (default True).
         scale_factor: Uniform scale applied to exported geometry (default 1.0).
-        include_hidden: Export faces hidden in the Geometry Editor (default
-            False, the exporter's own default, drops them silently, so a figure
-            with body parts hidden under clothing comes out with holes). The
-            exporter ties this to invisible nodes, so True also exports nodes
-            hidden in the viewport.
+        include_hidden: Also export faces hidden in the Geometry Editor, which
+            are otherwise dropped silently, and nodes hidden in the viewport.
 
     Returns:
         Dict with keys:

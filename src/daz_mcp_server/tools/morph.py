@@ -39,8 +39,7 @@ async def daz_list_morphs(
         node_label: Display label or internal name of the node (e.g., "Genesis 9").
         include_zero: If True, return all morphs including those set to 0.
                       If False (default), only return morphs with non-zero values
-                      (currently active morphs). To find a morph by name, use
-                      ``daz_search_morphs``, which includes zero values by default.
+                      (currently active morphs).
 
     Returns:
       - morphs: List of morph objects with:
@@ -75,10 +74,8 @@ async def daz_search_morphs(
         node_label: Display label or internal name of the node (e.g., "Genesis 9").
         pattern: Substring to search for in morph label or name (case-insensitive).
                  Examples: "smile", "head", "muscle", "express"
-        include_zero: If True (default), return every matching morph, including
-                      those at 0, so a search finds a morph whether or not it
-                      is dialled. If False, only matching morphs that are
-                      active (non-zero).
+        include_zero: If True (default), include morphs set to 0; False
+                      returns only active ones.
 
     Returns:
       - morphs: List of matching morph objects with:
@@ -509,11 +506,8 @@ async def daz_load_morph_pro(
             yet: a name collision opens a blocking rename dialog in Studio
             whatever ``overwrite_mode`` says, so check ``daz_search_morphs``.
         load_mode: ``Auto`` (default: the first of ``SingleSkinFigure``,
-            ``EntireFigure``, ``PrimaryNode`` the node accepts, so Genesis 8/9,
-            legacy figures and props all work), ``EntireFigure`` (legacy
-            figures only), ``SelectedNodes``, ``PrimaryNode`` (the only mode for
-            props), ``SingleSkinFigure`` or ``SingleSkinFigureFromGraft``
-            (single-skin figures only).
+            ``EntireFigure``, ``PrimaryNode`` the node accepts), or one of
+            those, ``SelectedNodes`` or ``SingleSkinFigureFromGraft``.
         overwrite_mode: ``MakeUnique`` (default), ``DeltasAndERCLinks`` or
             ``DeltasOnly``.
         mirroring: ``DoNotMirror`` (default), or ``{X,Y,Z}Swap``,
@@ -544,8 +538,7 @@ async def daz_load_morph_pro(
         only_errors_or_warnings: Log only errors and warnings (default True).
 
     Returns:
-        success, node, file, morphName (the name used), loadMode (the mode
-        used; with ``Auto``, the one it picked),
+        success, node, file, morphName (the name used), loadMode (used),
         overwriteMode, mirroring, controlProperty (or null) and log.
     """
     if create_control_property and not control_property_name:

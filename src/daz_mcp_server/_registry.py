@@ -763,9 +763,127 @@ _SET_SHELL_VISIBILITY_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
 """
 
 # Registry entries: script_id → (description, script_text)
+# Content-Library thumbnails for a saved asset: <name>.duf.png (91x91) and
+# <name>.tip.png (256x256), RGBA with a transparent background. Harvested from
+# the BlackByteDE fork (8be53bb), live-verified there 2026-10-10. No asset
+# filter writes thumbnails headless; Dz3DViewport.captureImage() returns a null
+# image and renderThumbnail(node, path) returns false on the Filament viewport.
+# What works is a render to file with the Viewport engine (renderType
+# ScreenShot, no Iray): hide everything but the items and their descendants,
+# aim a temporary camera at their combined bounding box (3/4 front view,
+# distance from the camera's field of view), render each size, then restore
+# visibility, render options, viewport camera and selection in a finally block.
+# opts.aspectWidth/aspectHeight are read-only (assigning throws); imageSize
+# alone sets the square output. A registered script because dazpy has no
+# isolated-render primitive and the restore has to run in the same script.
+_RENDER_ASSET_THUMBNAIL_SCRIPT = "(function(){\n" + _RESOLVE_NODE_JS + """
+    var args = getArguments()[0] || {};
+    var items = [];
+    var i, n;
+    for (i = 0; i < (args.nodeLabels || []).length; i++) items.push(resolveNode(args.nodeLabels[i]));
+    if (items.length === 0) throw new Error("nodeLabels must name at least one node");
+    var outputs = args.outputs || [];
+
+    // Compare elementIDs: on Studio 4.24 two lookups of one node give script
+    // wrappers that are == but not ===, so === hid the items themselves.
+    var itemIds = {};
+    for (i = 0; i < items.length; i++) itemIds[items[i].elementID] = true;
+    function isInside(node) {
+        while (node) {
+            if (itemIds[node.elementID]) return true;
+            node = node.getNodeParent();
+        }
+        return false;
+    }
+
+    var rm = App.getRenderMgr(), opts = rm.getRenderOptions();
+    var v3 = MainWindow.getViewportMgr().getActiveViewport().get3DViewport();
+    var helper = rm.getOptionHelper();
+    var np = helper ? helper.findProperty("Image Name") : null;
+    var pp = helper ? helper.findProperty("Image Path") : null;
+    var saved = { renderType: opts.renderType, toId: opts.renderImgToId, file: opts.renderImgFilename,
+        w: opts.imageSize.width, h: opts.imageSize.height, cam: opts.camera, vpCam: v3.getCamera(),
+        np: np ? np.getValue() : null, pp: pp ? pp.getValue() : null, sel: Scene.getPrimarySelection() };
+    var hidden = [], cam = null, written = [], failure = null, restoreErrors = [];
+    function restore(name, fn) { try { fn(); } catch (e) { restoreErrors.push(name + ": " + e); } }
+
+    try {
+        for (i = 0; i < Scene.getNumNodes(); i++) {
+            n = Scene.getNode(i);
+            if (!n.getObject() || isInside(n)) continue;
+            if (n.isVisible()) { n.setVisible(false); hidden.push(n); }
+        }
+        var bb = items[0].getWSBoundingBox();
+        var minX = bb.minX, minY = bb.minY, minZ = bb.minZ, maxX = bb.maxX, maxY = bb.maxY, maxZ = bb.maxZ;
+        for (i = 1; i < items.length; i++) {
+            bb = items[i].getWSBoundingBox();
+            minX = Math.min(minX, bb.minX); minY = Math.min(minY, bb.minY); minZ = Math.min(minZ, bb.minZ);
+            maxX = Math.max(maxX, bb.maxX); maxY = Math.max(maxY, bb.maxY); maxZ = Math.max(maxZ, bb.maxZ);
+        }
+        var c = new DzVec3((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
+        var dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+        var radius = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2;
+
+        cam = new DzBasicCamera();
+        cam.setName("ZZThumbCam"); cam.setLabel("ZZThumbCam");
+        Scene.addNode(cam);
+        var fov = cam.getFieldOfView();
+        var dist = radius / Math.sin(fov / 2) * 1.02;
+        // 3/4 view from the front (Genesis faces +Z), slightly above.
+        var len = Math.sqrt(0.25 + 0.1225 + 1);
+        cam.setWSPos(new DzVec3(c.x + 0.5 / len * dist, c.y + 0.35 / len * dist, c.z + 1.0 / len * dist));
+        cam.aimAt(c);
+        v3.setCamera(cam);
+
+        opts.renderType = opts.ScreenShot;
+        opts.camera = cam;
+        opts.renderImgToId = opts.DirectToFile;
+        for (i = 0; i < outputs.length; i++) {
+            var path = outputs[i].path, size = outputs[i].size;
+            var slash = path.lastIndexOf("/");
+            new DzDir(path.substring(0, slash)).mkpath(path.substring(0, slash));
+            opts.imageSize = new QSize(size, size);
+            opts.renderImgFilename = path;
+            if (np) np.setValue(path.substring(slash + 1));
+            if (pp) pp.setValue(path.substring(0, slash));
+            opts.applyChanges();
+            MainWindow.repaintActive3DViewport();
+            rm.doRender(opts);
+            if (!new DzFileInfo(path).exists()) throw new Error("Render wrote no file at " + path);
+            written.push({ path: path, size: size });
+        }
+    } catch (e) {
+        failure = String(e);
+    } finally {
+        for (var j = 0; j < hidden.length; j++) restore("visibility", function(){ hidden[j].setVisible(true); });
+        restore("renderType", function(){ opts.renderType = saved.renderType; });
+        restore("renderImgToId", function(){ opts.renderImgToId = saved.toId; });
+        restore("renderImgFilename", function(){ opts.renderImgFilename = saved.file; });
+        restore("imageSize", function(){ opts.imageSize = new QSize(saved.w, saved.h); });
+        restore("camera", function(){ opts.camera = saved.cam; });
+        restore("Image Name", function(){ if (np && saved.np !== null) np.setValue(saved.np); });
+        restore("Image Path", function(){ if (pp && saved.pp !== null) pp.setValue(saved.pp); });
+        restore("applyChanges", function(){ opts.applyChanges(); });
+        restore("viewport camera", function(){ if (saved.vpCam) v3.setCamera(saved.vpCam); });
+        restore("temp camera", function(){ if (cam) Scene.removeNode(cam); });
+        restore("selection", function(){ Scene.selectAllNodes(false); if (saved.sel) saved.sel.select(true); });
+    }
+    if (failure) throw new Error("Thumbnail render failed: " + failure +
+        (restoreErrors.length ? " (restore problems: " + restoreErrors.join("; ") + ")" : ""));
+    var labels = [];
+    for (i = 0; i < items.length; i++) labels.push(items[i].getLabel());
+    return { success: true, nodes: labels, files: written, restoreErrors: restoreErrors };
+})()
+"""
+
+
 # Registered with DazScriptServer on startup so high-level tools call by ID.
 _REGISTRY: dict[str, tuple[str, str]] = {
     # Phase 6.6: Scene export
+    "vangard-render-asset-thumbnail": (
+        "Render an asset's .duf.png/.tip.png thumbnails (Viewport engine), restore the scene",
+        _RENDER_ASSET_THUMBNAIL_SCRIPT,
+    ),
     "vangard-import-obj": (
         "Import a Wavefront OBJ with Scale=1 and RunSilent (no options dialog)",
         _IMPORT_OBJ_SCRIPT,
