@@ -61,6 +61,14 @@ Requires dazpy 2.18.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_load_file(dismiss_missing_files=True)`: opt-in, Windows-only. Skips
+  the files Studio can't find by dismissing its Missing Files prompts, which
+  otherwise block the call, and returns `dialogs_dismissed` and
+  `missing_files` (read from Studio's log). Works on Studio 4.24, whose Qt 4
+  prompts expose no widgets (a posted Enter accepts the summary), and on
+  Studio 6, where the per-file prompt gets Skip, never Enter. Material
+  presets with missing maps are still refused up front. From the BlackByteDE
+  fork (bacb15f), where it was on by default. (daz-mcp-server-949.10)
 - `daz_get_rigidity_weights` / `daz_set_rigidity_weights`: read and write the
   rigidity weight map (Node Weight Map Brush "Rigid") per vertex, sparse or
   dense, or per face/material group, creating the map if missing. Harvested

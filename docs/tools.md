@@ -847,6 +847,7 @@ Returns:
 |---|---|---|---|
 | `file_path` | str |  | yes |
 | `merge` | bool | `True` |  |
+| `dismiss_missing_files` | bool | `False` |  |
 
 ```text
 Load a DAZ Studio file into the current scene.
@@ -858,10 +859,15 @@ Args:
            If False, replace the current scene entirely.
            Ignored for ``.obj`` — OBJ import always merges via the silent
            importer at scale 1 (1 unit = 1 cm).
+    dismiss_missing_files: Skip the files Studio can't find (textures,
+           assets) by dismissing its Missing Files prompts, which otherwise
+           block the call. Windows only, DAZ Studio on this machine.
 
 Returns:
   - success: true on success
   - file: the path that was loaded
+  - with dismiss_missing_files: dialogs_dismissed and missing_files (the
+    paths Studio logged as unresolved)
 
 Do not pass ``.bvh`` files. The native BVH importer always opens a modal
 Studio dialog (Bug 11); this call blocks until a human clicks it, and

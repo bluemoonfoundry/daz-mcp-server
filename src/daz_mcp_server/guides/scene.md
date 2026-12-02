@@ -22,6 +22,9 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_list_categories`, `daz_browse_category`: Navigating `.duf` files.
 - `daz_search_content`: Keyword search across the library.
 - `daz_load_file`, `daz_load_product`: Load by path or product name.
+  `daz_load_file(dismiss_missing_files=True)` skips textures/assets Studio can't find instead
+  of blocking on its Missing Files prompt (Windows, Studio on this machine) and lists them.
+  Material presets with missing maps are refused by `daz_apply_material_preset` instead.
 - `daz_check_compatibility`: Verify an asset works with a given figure.
 - `daz_save_prop_asset`: Save a node as a reusable Prop/Figure Support Asset (`.duf` +
   geometry) into a configured content directory — headless equivalent of
