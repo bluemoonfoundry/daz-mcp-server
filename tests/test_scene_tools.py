@@ -6,6 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from dazpy import UndoStatus
 from dazpy.exceptions import NodeNotFoundError
 from fastmcp.exceptions import ToolError
 
@@ -124,45 +125,54 @@ async def test_restore_unknown_checkpoint(scene):
 # daz_undo (a4m.20)
 # ---------------------------------------------------------------------------
 
-UNDO_STATE = {"can_undo": True, "can_redo": True, "undo_caption": "Move Genesis 9",
-              "redo_caption": "Add Light", "undo_steps": 4, "redo_steps": 1}
+class FakeUndoScene:
+    """Records the dazpy undo calls daz_undo makes (on DazScene, dazpy 8pwm)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def undo_last(self, steps):
+        self.calls.append(("undo", steps))
+        return ["Set Pose", "Add Camera"][:steps]
+
+    def redo_last(self, steps):
+        self.calls.append(("redo", steps))
+        return ["Set Pose", "Add Camera"][:steps]
+
+    def undo_status(self):
+        self.calls.append(("status",))
+        return UndoStatus(can_undo=True, can_redo=True, undo_caption="Move Genesis 9",
+                          redo_caption="Add Light", undo_steps=4, redo_steps=1)
 
 
 @pytest.fixture()
-def undo_exec(monkeypatch):
-    calls = []
-
-    async def fake_execute(script, args=None):
-        calls.append((script, args))
-        return {**UNDO_STATE, "done": ["Set Pose", "Add Camera"][:args["steps"]]}
-
-    monkeypatch.setattr(scene_tools, "_execute", fake_execute)
-    return calls
+def undo_scene(monkeypatch):
+    s = FakeUndoScene()
+    monkeypatch.setattr(scene_tools, "get_scene", lambda: s)
+    return s
 
 
-async def test_undo_steps_back_and_reports_captions(undo_exec):
+async def test_undo_steps_back_and_reports_captions(undo_scene):
     r = await scene_tools.daz_undo(2)
-    script, args = undo_exec[0]
-    assert args == {"steps": 2, "redo": False}
-    assert "UndoStack" in script
+    assert undo_scene.calls == [("undo", 2), ("status",)]
     assert r["undone"] == ["Set Pose", "Add Camera"] and "redone" not in r
     assert r["next_undo"] == "Move Genesis 9" and r["next_redo"] == "Add Light"
     assert r["undo_steps"] == 4 and r["redo_steps"] == 1
 
 
-async def test_redo_and_status_only(undo_exec):
+async def test_redo_and_status_only(undo_scene):
     r = await scene_tools.daz_undo(1, redo=True)
-    assert undo_exec[-1][1] == {"steps": 1, "redo": True}
+    assert undo_scene.calls[0] == ("redo", 1)
     assert r["redone"] == ["Set Pose"]
     r = await scene_tools.daz_undo(0)
     assert r["undone"] == [] and r["can_undo"] is True
 
 
 @pytest.mark.parametrize("steps", [-1, 51])
-async def test_undo_rejects_out_of_range_steps(undo_exec, steps):
+async def test_undo_rejects_out_of_range_steps(undo_scene, steps):
     with pytest.raises(ToolError, match="steps"):
         await scene_tools.daz_undo(steps)
-    assert undo_exec == []
+    assert undo_scene.calls == []
 
 
 # --- daz_load_file(dismiss_missing_files=True) (daz-mcp-server-949.10) ---

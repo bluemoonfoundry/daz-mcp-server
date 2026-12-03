@@ -4296,8 +4296,14 @@ Returns:
 Copy all property values from one material slot to another within the scene.
 
 Iterates every property on the source material and sets the matching property
-on the destination material.  Properties that exist on the source but not the
-destination are silently skipped.  Both nodes must already be loaded in the scene.
+on the destination material, including texture maps on color and numeric
+channels.  Properties that exist on the source but not the destination are
+silently skipped.  Both nodes must already be loaded in the scene.  The copy
+is one undo step ("Copy Material"), so ``daz_undo`` reverts all of it.
+
+A destination channel that has a map where the source has none keeps its
+map (maps are never cleared); those channels are listed in
+``maps_not_cleared``.
 
 Useful for duplicating a skin material from one character to another, or
 copying a surface finish between props of the same type.
@@ -4316,6 +4322,8 @@ Returns:
     - destination: "NodeLabel/MaterialLabel" for the destination
     - properties_copied: number of properties successfully copied
     - properties_skipped: number of properties not found on the destination
+    - maps_copied: number of texture maps copied onto color/numeric channels
+    - maps_not_cleared: destination channels that kept a map the source lacks
 ```
 
 ### `daz_get_material`
@@ -4336,6 +4344,9 @@ calling ``daz_set_material_property``.
 
 Color values are returned as ``"#RRGGBB"`` hex strings.
 Image values are returned as file paths (or null if no map is loaded).
+Color and numeric channels also carry ``map``: the file path of a texture
+bound to that channel, or null. A map overrides the value in the render,
+so check ``map`` before treating a channel as untextured.
 
 Args:
     node_label: Display label or internal name of the target node.
@@ -4345,7 +4356,7 @@ Returns:
     Dict with keys:
     - node, material, shader: confirmed identifiers
     - property_count: total number of properties
-    - properties: list of {name, label, type, value}
+    - properties: list of {name, label, type, value, map}
 ```
 
 ### `daz_list_materials`
