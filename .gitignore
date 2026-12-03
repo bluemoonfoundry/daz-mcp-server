@@ -25,3 +25,6 @@ dist/
 # Scenes saved into tests/ by hand or by live runs
 tests/*.duf
 tests/*.png
+
+# Local secrets (DAZ script server API key)
+.env
