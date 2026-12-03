@@ -5,11 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.18.0 or later, for the new primitives these tools use
-(node references, property search, material, keyframe and pose helpers) and
-2.18.0's dForce fix.
+Requires dazpy 2.19.0 or later, for the new primitives these tools use
+(node references, property search, material, keyframe and pose helpers),
+2.18.0's dForce fix, and 2.19.0's undo stack and material map helpers.
 
 ### Changed
+
+- `daz_undo` runs on dazpy's `undo_last(steps)` / `redo_last(steps)` and
+  `undo_status()` instead of its own inline `DzUndoStack` script. Output is
+  unchanged. (daz-script-server-8pwm)
+- `daz_get_material` reports `map` per property: the texture bound to a color
+  or numeric channel (Diffuse Color, Glossy Roughness, ...), or null. Before,
+  a textured channel looked flat. `daz_copy_material` copies those maps too,
+  as one "Copy Material" undo step that `daz_undo` reverts, and reports
+  `maps_copied` and `maps_not_cleared` (destination channels that kept a map
+  the source lacks; maps are never cleared). (daz-script-server-dzfe)
 
 - `daz_save_modifier_asset` saves headless by default through
   `DzModifierSupportAssetFilter.doSave()`: no dialog, no unlocked desktop, any

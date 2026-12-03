@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from dazpy import MaterialInfo, MaterialProperty, MaterialPropertyWrite, NodeInfo
+from dazpy import MaterialCopyResult, MaterialInfo, MaterialProperty, MaterialPropertyWrite, NodeInfo
 from dazpy.exceptions import MaterialError, NodeNotFoundError
 from fastmcp.exceptions import ToolError
 
@@ -24,7 +24,8 @@ class FakeMaterial:
         return MaterialInfo(None, self.info.name, self.info.label, self.info.shader)
 
     def property_values(self):
-        return [MaterialProperty("Diffuse Color", "Base Color", "color", "#7a7a7a"),
+        return [MaterialProperty("Diffuse Color", "Base Color", "color", "#7a7a7a",
+                                 "C:/tex/skin_d.jpg"),
                 MaterialProperty("Glossy Roughness", "Glossy Roughness", "numeric", 0.3)]
 
     def set_property_value(self, name, value):
@@ -36,7 +37,7 @@ class FakeMaterial:
 
     def copy_from(self, source):
         self.copied_from = source
-        return (120, 1)
+        return MaterialCopyResult(120, 1, 3, ["Normal Map"])
 
 
 class FakeNode:
@@ -100,7 +101,9 @@ async def test_get_material(scene):
     assert r["node"] == "Genesis 9" and r["material"] == "Skin"
     assert r["shader"] == "DzUberIrayMaterial" and r["property_count"] == 2
     assert r["properties"][0] == {"name": "Diffuse Color", "label": "Base Color",
-                                  "type": "color", "value": "#7a7a7a"}
+                                  "type": "color", "value": "#7a7a7a",
+                                  "map": "C:/tex/skin_d.jpg"}
+    assert r["properties"][1]["map"] is None
 
 
 async def test_get_material_missing_zone_lists_available(scene):
@@ -152,6 +155,7 @@ async def test_convert_to_iray_uber_no_stock_preset(scene, monkeypatch):
 async def test_copy_material(scene):
     r = await material.daz_copy_material("Genesis 9", "Skin", "Clone", "Skin")
     assert r == {"success": True, "source": "Genesis 9/Skin", "destination": "Clone/Skin",
-                 "properties_copied": 120, "properties_skipped": 1}
+                 "properties_copied": 120, "properties_skipped": 1,
+                 "maps_copied": 3, "maps_not_cleared": ["Normal Map"]}
     dst = scene.nodes["Clone"].mats["Skin"]
     assert dst.copied_from is scene.nodes["Genesis 9"].mats["Skin"]

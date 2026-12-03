@@ -401,7 +401,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dazpy", specifier = ">=2.18.0" },
+    { name = "dazpy", specifier = ">=2.19.0" },
     { name = "fastmcp", specifier = ">=3.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pywinauto", marker = "sys_platform == 'win32'", specifier = ">=0.6.9" },
@@ -416,14 +416,14 @@ dev = [
 
 [[package]]
 name = "dazpy"
-version = "2.18.0"
+version = "2.19.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8c/db/281d6b69d496f83dcc6b9828847bd59573cc0f985fcc8e282f155ebac523/dazpy-2.18.0.tar.gz", hash = "sha256:561239d3e1dd0095f85aa6a2a6340bb045e3a8387cadf532f47feff957fc61f8", size = 600203, upload-time = "2026-11-28T19:53:26.361Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/ec/ff13b1fcb121a2d5434b87d7daea791dd27e8ff1d0bf966f0eda8fd176e1/dazpy-2.19.0.tar.gz", hash = "sha256:8509dd36a8ec0ae31fbfbb274c6b498fbddf57ac8077598f886b62ca89d2734a", size = 614723, upload-time = "2026-12-03T04:07:49.185Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/33/dd/286ef2cf415ac4f741fa02e9035f0e20c47b2a48adfcd7fffb617897e03a/dazpy-2.18.0-py3-none-any.whl", hash = "sha256:c28de93e76b49e2a8a9cb003483507a19fe25659b5640219e1daecc7718b186d", size = 339018, upload-time = "2026-11-28T19:53:24.908Z" },
+    { url = "https://files.pythonhosted.org/packages/61/d9/5df3bce5916dba910aa89cf23eccca942559081cce02becc7e1551d27f95/dazpy-2.19.0-py3-none-any.whl", hash = "sha256:972e792380f63239d23f8bc44f51bf9fb3a256109f5a479ece1c8eddbdb37f5c", size = 345000, upload-time = "2026-12-03T04:07:47.812Z" },
 ]
 
 [[package]]
