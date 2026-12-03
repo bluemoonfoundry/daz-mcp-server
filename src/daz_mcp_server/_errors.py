@@ -60,6 +60,8 @@ def handle_dazpy_error(exc: Exception) -> None:
     if isinstance(exc, (daz_exc.ScriptRuntimeError, daz_exc.ScriptSyntaxError)):
         raise ToolError(exc.diagnostic) from exc
     if isinstance(exc, daz_exc.ServerResponseError):
+        if exc.error_code == "MODAL_BLOCKED":
+            raise ToolError(_modal_blocked_message(exc)) from exc
         if exc.error_code == "IDEMPOTENCY_KEY_IN_FLIGHT":
             raise ToolError(
                 "A submission with this idempotency_key is still being processed. "
@@ -86,6 +88,27 @@ def handle_dazpy_error(exc: Exception) -> None:
     raise ToolError(
         f"{type(exc).__name__}: {message}" if message else type(exc).__name__
     ) from exc
+
+
+def _modal_blocked_message(exc: Exception) -> str:
+    """Name the dialog Studio is waiting on and how to get past it."""
+    modal = getattr(exc, "modal", None)  # dazpy's ModalBlockedError carries it
+    modal = modal if isinstance(modal, dict) else {}
+    title = str(modal.get("title") or "")
+    buttons = [str(b) for b in modal.get("buttons") or []]
+    message = str(modal.get("message") or "").strip()
+    if not title and not buttons:
+        return (f"{exc}. DAZ Studio answers nothing until the dialog is closed. "
+                "Read it with daz_get_dialog and answer it with daz_respond_to_dialog, "
+                "or ask the user to answer it in DAZ Studio.")
+    parts = [f'DAZ Studio is waiting on a dialog titled "{title}"']
+    if message:
+        parts.append(f": {message[:300]}")
+    parts.append(f". Buttons: {', '.join(buttons) or '(none)'}. ")
+    parts.append("Studio answers nothing until it is closed. Choose a button with "
+                 f'daz_respond_to_dialog(button=..., title="{title}") if the right answer '
+                 "is clear, otherwise ask the user to answer it in DAZ Studio.")
+    return "".join(parts)
 
 
 async def run_tool(fn: Callable[[], _T]) -> _T:

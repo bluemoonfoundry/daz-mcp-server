@@ -9,6 +9,16 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 (node references, property search, material, keyframe and pose helpers),
 2.18.0's dForce fix, and 2.19.0's undo stack and material map helpers.
 
+### Added
+
+- `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
+  domain, expert profile): read the Qt modal dialog DAZ Studio is blocked on
+  and click one of its buttons, so a session stuck on a prompt can continue.
+  Needs DazScriptServer and dazpy with `GET /dialog` / `POST /dialog/respond`.
+  A tool that hits a dialog (HTTP 423) now names its title, message and
+  buttons and the next step, instead of only the title.
+  (daz-mcp-server-dhu.1)
+
 ### Changed
 
 - `daz_undo` runs on dazpy's `undo_last(steps)` / `redo_last(steps)` and

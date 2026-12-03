@@ -22,7 +22,8 @@ BUDGETS = {
     "desktop": 34_000,
     # 262,000 before the BlackByteDE fork harvest (daz-mcp-server-949), which adds
     # expert-only tools; set from its measured size, with a little headroom.
-    "expert": 274_500,
+    # 274,500 before daz_get_dialog / daz_respond_to_dialog (daz-mcp-server-dhu.1).
+    "expert": 277_000,
 }
 
 

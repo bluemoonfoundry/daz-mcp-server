@@ -70,6 +70,74 @@ async def daz_status() -> dict[str, Any]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Tools — modal dialogs
+# ---------------------------------------------------------------------------
+
+_DIALOG_REFUSALS = {
+    "NO_MODAL_DIALOG": ("No dialog is open (or it is a native OS dialog, such as a file "
+                        "picker, which can't be answered from here)."),
+    "DIALOG_CHANGED": "A different dialog is open now. Read it with daz_get_dialog.",
+    "DIALOG_BUTTON_UNAVAILABLE": "The dialog has no single enabled button with that label.",
+}
+
+
+def _dialog_client():
+    """The async client, refusing a dazpy that predates the dialog API."""
+    client = get_async_daz_client()
+    if not hasattr(client, "respond_to_dialog"):
+        raise ToolError("Dialog tools need a newer dazpy (with AsyncDazClient.dialog) and "
+                        "DazScriptServer with GET /dialog. Upgrade the MCP server.")
+    return client
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_get_dialog() -> dict[str, Any]:
+    """Read the modal dialog DAZ Studio is blocked on, if any.
+
+    While a dialog is open, Studio answers nothing else (other tools fail with
+    "waiting on a dialog"). Returns ``{"active": false}`` when none is open,
+    otherwise ``title``, ``message``, ``buttons`` (labels to pass to
+    daz_respond_to_dialog), ``class_name`` and ``duration_ms``. Native OS
+    dialogs such as file pickers are not reported.
+    """
+    client = _dialog_client()
+    try:
+        return await client.dialog()
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_respond_to_dialog(button: str, title: str | None = None) -> dict[str, Any]:
+    """Click a button on the modal dialog DAZ Studio is blocked on.
+
+    Args:
+        button: Exact label from the dialog's ``buttons`` (daz_get_dialog, or
+            the error that reported the dialog), e.g. ``"No"``.
+        title: The dialog's title. Pass it so the click is refused if a
+            different dialog has opened since you read it.
+
+    Only answer when the right choice is clear from the task; buttons such as
+    "Don't Save" or "Replace" can lose work, so ask the user otherwise. On
+    refusal nothing is clicked. Returns ``clicked``, ``title`` and
+    ``class_name``; another dialog may open next, so check daz_get_dialog.
+    """
+    client = _dialog_client()
+    try:
+        return await client.respond_to_dialog(button, title=title)
+    except daz_exc.ServerResponseError as exc:
+        hint = _DIALOG_REFUSALS.get(exc.error_code)
+        if hint is None:
+            handle_dazpy_error(exc)
+        detail = f" ({exc.detail})" if exc.detail else ""
+        raise ToolError(f"Nothing was clicked. {hint}{detail}") from exc
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
+
+
 def _capabilities_summary(caps: dict[str, Any]) -> dict[str, Any]:
     """The parts of GET /capabilities a model can act on, without the route table."""
     features = caps.get("features") or {}
