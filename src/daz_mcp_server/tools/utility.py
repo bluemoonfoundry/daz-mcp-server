@@ -51,14 +51,19 @@ except (OSError, json.JSONDecodeError):
 async def daz_status() -> dict[str, Any]:
     """Check DAZ Studio connectivity and what this Studio supports.
 
-    Returns server status and version; ``plugin_compatibility`` (host:port,
-    plugin and dazpy versions, upgrade advice); and ``capabilities``: Studio
-    version, enabled ``features``, ``limits``, ``render_engines``,
-    ``companion_plugins``, ``artifact_roots`` and route counts.
+    Returns status, version, ``main_thread_state`` (``modal_blocked``: see
+    daz_get_dialog), ``plugin_compatibility`` (versions, upgrade advice) and
+    ``capabilities``: Studio version, enabled ``features``, ``limits``,
+    ``render_engines``, ``companion_plugins``, ``artifact_roots`` and route counts.
     """
     client = get_async_daz_client()
     try:
-        status = await client.status()
+        # /health has everything /status has, plus main_thread_state and modal.
+        status = await client.health()
+    except daz_exc.ServerResponseError as exc:
+        if exc.status_code != 404:
+            handle_dazpy_error(exc)
+        status = await client.status()  # plugin older than /health
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
     out = {**status, "plugin_compatibility": _compat.summary()}
@@ -767,10 +772,10 @@ async def daz_auto_improve_scene() -> dict[str, Any]:
 
 @mcp.tool(tags={"default"}, annotations=READ_ONLY)
 async def daz_get_performance_stats(reset: bool = False) -> dict[str, Any]:
-    """Where this session's time went: per-tool timings, time inside tools
-    (``tool_busy_s``) versus between calls (``between_calls_s``, the model's
-    share) and a call ``timeline``. Covers calls since server start or the last
-    reset, from the first call's start to the last call's end.
+    """Where this session's time went: per-tool timings, ``response_bytes`` and
+    ``gap_before_ms`` (approximate, see ``notes``), tool time (``tool_busy_s``)
+    versus between calls (``between_calls_s``) and a ``timeline``, since server
+    start or the last reset.
 
     Args:
         reset: Return the stats, then clear them, to time one task on its own.

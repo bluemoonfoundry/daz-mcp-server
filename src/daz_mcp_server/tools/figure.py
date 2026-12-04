@@ -5,6 +5,7 @@ pose file save/load via dazpy, and rigging (child bones, skin weights).
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -33,11 +34,48 @@ _LOOK_CHAINS: dict[str, list[tuple[str, float]]] = {
 }
 
 
-def _look(skel: Any, point: tuple[float, float, float], mode: str) -> dict[str, Any]:
+def _body_share(chain: list[tuple[str, float]]) -> float:
+    """Share of the turn the non-eye bones of *chain* take together (before limits)."""
+    rest = 1.0
+    for role, weight in chain:
+        if (role, weight) not in _EYES:
+            rest *= 1.0 - weight
+    return 1.0 - rest
+
+
+def _weighted_chain(chain: list[tuple[str, float]],
+                    head_weight: float | None) -> list[tuple[str, float]]:
+    """Rescale the non-eye weights so together they take *head_weight* of the turn.
+
+    Each weight w becomes 1 - (1 - w)**k, with one k for the whole chain, so the
+    bones keep their order of involvement; the eyes still finish the aim.
+    """
+    if head_weight is None:
+        return chain
+    default = _body_share(chain)
+    target = min(head_weight, 0.999)
+    k = math.log(1.0 - target) / math.log(1.0 - default) if default > 0 else 0.0
+    return [(role, w if (role, w) in _EYES else 1.0 - (1.0 - w) ** k)
+            for role, w in chain]
+
+
+def _check_head_weight(head_weight: float | None, mode: str) -> None:
+    if head_weight is None:
+        return
+    if not 0.0 <= head_weight <= 1.0:
+        raise ToolError(f"head_weight must be between 0 and 1; got {head_weight}")
+    if mode == "eyes":
+        raise ToolError("head_weight needs a mode that turns the head (head, neck, "
+                        "torso or full); mode 'eyes' turns only the eyes")
+
+
+def _look(skel: Any, point: tuple[float, float, float], mode: str,
+          head_weight: float | None = None) -> dict[str, Any]:
     """Aim *skel*'s look chain for *mode* at *point*; returns the common result keys."""
     names = set(skel.bone_names())
+    roles = _weighted_chain(_LOOK_CHAINS[mode], head_weight)
     chain = [(bone, w) for bone, w in
-             ((resolve_bone(role, names), w) for role, w in _LOOK_CHAINS[mode]) if bone]
+             ((resolve_bone(role, names), w) for role, w in roles) if bone]
     result = skel.look_at(point, chain)
     return {
         "rotatedBones": [a.bone for a in result.applied],
@@ -87,6 +125,7 @@ async def daz_look_at_point(
     target_y: float,
     target_z: float,
     mode: str = "head",
+    head_weight: float | None = None,
 ) -> dict[str, Any]:
     """Make character look at a world-space point with configurable body involvement.
 
@@ -106,6 +145,8 @@ async def daz_look_at_point(
               - "neck": Eyes + head + neck
               - "torso": Eyes + head + neck + chest
               - "full": Complete body rotation including hip
+        head_weight: Optional 0-1 share of the turn taken by head/neck/body,
+              eyes doing the rest (0 = eyes only, 1 = head faces the target).
 
     Returns:
       - success: true on success
@@ -116,10 +157,11 @@ async def daz_look_at_point(
         its joint limits
     """
     _check_mode(mode)
+    _check_head_weight(head_weight, mode)
 
     def _run() -> dict[str, Any]:
         skel = get_scene().resolve_node(character_label)
-        out = _look(skel, (target_x, target_y, target_z), mode)
+        out = _look(skel, (target_x, target_y, target_z), mode, head_weight)
         return {"success": True, "character": skel.describe().label, "mode": mode, **out}
 
     return await run_tool(_run)
@@ -130,6 +172,7 @@ async def daz_look_at_character(
     source_label: str,
     target_label: str,
     mode: str = "head",
+    head_weight: float | None = None,
 ) -> dict[str, Any]:
     """Make one character look at another character's face.
 
@@ -145,6 +188,8 @@ async def daz_look_at_character(
               - "neck": Eyes + head + neck
               - "torso": Eyes + head + neck + chest
               - "full": Complete body rotation including hip
+        head_weight: Optional 0-1 share of the turn taken by head/neck/body,
+              eyes doing the rest (0 = eyes only, 1 = head faces the target).
 
     Returns:
       - success: true on success
@@ -157,12 +202,13 @@ async def daz_look_at_character(
         its joint limits
     """
     _check_mode(mode)
+    _check_head_weight(head_weight, mode)
 
     def _run() -> dict[str, Any]:
         scene = get_scene()
         skel = scene.resolve_node(source_label)
         point = _gaze_target(scene, target_label)
-        out = _look(skel, point, mode)
+        out = _look(skel, point, mode, head_weight)
         return {"success": True, "source": skel.describe().label, "target": target_label,
                 "mode": mode, "targetPosition": dict(zip("xyz", point)), **out}
 

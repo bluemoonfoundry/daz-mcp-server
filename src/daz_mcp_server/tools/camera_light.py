@@ -32,6 +32,10 @@ MOOD_PRESETS: dict[str, dict[str, Any]] = {
     "golden-hour":  {"intensity": 1.2,  "color": [255, 200, 100]},  # golden warm
     "mysterious":   {"intensity": 0.5,  "color": [150, 150, 200]},  # cool blue
     "peaceful":     {"intensity": 0.8,  "color": [255, 220, 180]},  # soft warm
+    # Near-neutral cold white: reads cleanly in a black-and-white grade. Pair with
+    # daz_apply_visual_style("noir") for the hard key and missing fill.
+    "noir":         {"intensity": 1.0,  "color": [235, 235, 240]},
+    "sepia-flashback": {"intensity": 0.9, "color": [230, 190, 140]},  # faded warm brown
 }
 
 TIME_OF_DAY_PRESETS: dict[str, dict[str, Any]] = {
@@ -753,9 +757,12 @@ async def daz_set_mood_lighting(
         golden-hour  - Rich golden warm (intensity 1.2)
         mysterious   - Cool blue, mid-dim (intensity 0.5)
         peaceful     - Soft warm (intensity 0.8)
+        noir         - Neutral cold white for a B&W grade (intensity 1.0)
+        sepia-flashback - Faded warm brown (intensity 0.9)
+    For noir contrast or a horror underlight, use daz_apply_visual_style.
 
     Args:
-        mood: One of the mood names listed above.
+        mood: One of the mood names listed above (``_`` works for ``-``).
         figure_label: Optional figure label to aim-check. Currently unused by the
                       DazScript; reserved for future per-figure filtering.
 
@@ -767,11 +774,11 @@ async def daz_set_mood_lighting(
             "color": [255, 200, 150]
         }
     """
+    mood = mood.strip().lower().replace("_", "-")
     if mood not in MOOD_PRESETS:
         valid = ", ".join(f'"{k}"' for k in MOOD_PRESETS)
         raise ToolError(f"Unknown mood '{mood}'. Valid moods: {valid}")
 
-    preset = MOOD_PRESETS[mood]
     preset = MOOD_PRESETS[mood]
     adjusted = await run_tool(lambda: _tint_lights(preset["intensity"], preset["color"]))
     return {"mood": mood, "lights_adjusted": adjusted, "intensity": preset["intensity"],
@@ -814,7 +821,6 @@ async def daz_apply_time_of_day(
         valid = ", ".join(f'"{k}"' for k in TIME_OF_DAY_PRESETS)
         raise ToolError(f"Unknown time_of_day '{time_of_day}'. Valid values: {valid}")
 
-    preset = TIME_OF_DAY_PRESETS[time_of_day]
     preset = TIME_OF_DAY_PRESETS[time_of_day]
     adjusted = await run_tool(lambda: _tint_lights(preset["intensity"], preset["color"]))
     return {"time_of_day": time_of_day, "lights_adjusted": adjusted,

@@ -20,6 +20,9 @@ from .._annotations import CREATE, EDIT, READ_ONLY
 from .._mcp import mcp, _execute, _execute_render, _execute_render_batch, check_idempotency_key
 from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
+from .. import _video
+from .._render_canvases import (
+    CANVAS_RESTORE, CANVAS_SETUP, canvas_results, canvas_types)
 
 
 # One waiting tool call returns before most MCP clients' tool-call timeouts
@@ -210,6 +213,8 @@ async def daz_render(
     iray_samples: int | None = None,
     wait: bool = True,
     idempotency_key: str | None = None,
+    canvases: list[str] | None = None,
+    depth_png: int | None = None,
 ) -> dict[str, Any]:
     """Render the scene to an image file.
 
@@ -233,11 +238,27 @@ async def daz_render(
         wait: Wait for the render (default) or return its request id at once.
         idempotency_key: Optional key (1-255 printable ASCII, no spaces): a
             retry with the same key and arguments returns the original request.
+        canvases: Extra Iray passes as EXR, e.g. ["depth", "normal"] (also
+            distance, alpha, diffuse, specular, glossy, emission, irradiance,
+            shadow, ambientocclusion, materialid, objectid, texturecoordinate,
+            worldposition). Needs wait=True; Render Settings are restored after.
+        depth_png: 8 or 16: also write the depth canvas as a grayscale PNG
+            (near = white, background black) next to its EXR.
 
     Returns:
-        wait=True: ``{success, outputPath, request_id, result}``.
+        wait=True: ``{success, outputPath, request_id, result}``, plus
+        ``canvases`` (pass -> EXR path) and ``depthPng`` ({path, near_cm,
+        far_cm}) when asked.
         wait=False: ``{request_id, status, submitted_at}``.
     """
+    types = canvas_types(canvases or [])
+    if depth_png is not None:
+        if depth_png not in (8, 16):
+            raise ToolError("depth_png must be 8 or 16")
+        if "Depth" not in types:
+            types.append("Depth")
+    if types and not wait:
+        raise ToolError("canvases need wait=True: Render Settings are restored after the render")
     path = output_path or await run_tool(_stored_output_path)
     params: dict[str, Any] = {"output_path": path}
     for key, value in (("width", width), ("height", height), ("camera", camera),
@@ -246,8 +267,20 @@ async def daz_render(
             params[key] = value
     if not wait:
         return await _execute_render(params, idempotency_key)
-    done = await _render_and_wait(params, idempotency_key)
-    return {"success": True, "outputPath": path, **done}
+    if not types:
+        done = await _render_and_wait(params, idempotency_key)
+        return {"success": True, "outputPath": path, **done}
+    state = await run_tool(lambda: get_daz_client().execute(
+        CANVAS_SETUP, {"types": types}).value)
+    if state is None:
+        raise ToolError("Canvases need the Iray renderer: set engine='iray' or switch "
+                        "Render Settings to NVIDIA Iray.")
+    try:
+        done = await _render_and_wait(params, idempotency_key)
+    finally:
+        await run_tool(lambda: get_daz_client().execute(CANVAS_RESTORE, {"state": state}))
+    return {"success": True, "outputPath": path, **done,
+            **canvas_results(path, types, depth_png)}
 
 
 
@@ -419,6 +452,8 @@ async def daz_render_animation(
     camera: str | None = None,
     wait: bool = True,
     idempotency_key: str | None = None,
+    video: str | None = None,
+    fps: int = 24,
 ) -> dict[str, Any]:
     """Render a frame range as an image sequence.
 
@@ -436,11 +471,22 @@ async def daz_render_animation(
         camera: Camera label (default: current render camera).
         wait: Wait for the render (default) or return its request id at once.
         idempotency_key: Optional retry key (see daz_render).
+        video: "mp4" or "gif": also package the frames with ffmpeg (wait=True;
+            after wait=False use daz_encode_frames).
+        fps: Frames per second for video (default 24).
 
     Returns:
         wait=True: ``{success, rendered: [{frame, outputPath}], total, frames,
-        request_id, result}``. wait=False: ``{request_id, status, pattern, frames}``.
+        request_id, result}``, plus ``video`` ({format, path, frames, fps,
+        encodedOn}). wait=False: ``{request_id, status, pattern, frames}``.
     """
+    if video is not None:
+        if video not in _video.FORMATS:
+            raise ToolError(f"video must be one of {', '.join(_video.FORMATS)}; got {video!r}")
+        if not wait:
+            raise ToolError("video needs wait=True; after a wait=False render finishes, "
+                            "call daz_encode_frames with its request_id.")
+        _video.ffmpeg_path()  # fail before rendering, not after
     sub = await _submit_animation(output_dir, start_frame, end_frame, filename_pattern, camera,
                                   idempotency_key)
     if not wait:
@@ -448,9 +494,61 @@ async def daz_render_animation(
     result = await daz_wait_for_request(sub["request_id"], poll_interval_seconds=2.0)
     rendered = [{"frame": f, "outputPath": sub["pattern"].replace("{frame}", f"{f:04d}")}
                 for f in range(sub["frames"]["start"], sub["frames"]["end"] + 1)]
-    return {"success": True, "rendered": rendered, "total": len(rendered),
-            "renderedFromCamera": camera, "frames": sub["frames"],
-            "request_id": sub["request_id"], "result": result}
+    out = {"success": True, "rendered": rendered, "total": len(rendered),
+           "renderedFromCamera": camera, "frames": sub["frames"],
+           "request_id": sub["request_id"], "result": result}
+    if video:
+        out["video"] = await _video.encode(output_dir, filename_pattern, video, fps,
+                                           _artifact_fetcher(sub["request_id"]))
+    return out
+
+
+def _artifact_fetcher(request_id: str):
+    """Download a render job's PNG artifacts into a folder (keeping their names)."""
+    async def fetch(folder: str) -> list[str]:
+        def _run() -> list[str]:
+            client = get_daz_client()
+            paths = []
+            for art in client.list_artifacts(request_id).get("artifacts", []):
+                name = os.path.basename(str(art.get("filename") or ""))
+                if art.get("available") and name.lower().endswith(".png"):
+                    dest = os.path.join(folder, name)
+                    client.download_artifact(request_id, art["artifact_id"], dest)
+                    paths.append(dest)
+            return paths
+        return await run_tool(_run)
+    return fetch
+
+
+@mcp.tool(annotations=CREATE)
+async def daz_encode_frames(
+    output_dir: str,
+    filename_pattern: str = "frame",
+    video: str = "mp4",
+    fps: int = 24,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """Package rendered frames (``<output_dir>/<filename_pattern>_NNNN.png``,
+    e.g. from daz_render_animation) as an .mp4 (H.264) or .gif with ffmpeg.
+
+    Runs ffmpeg here on the frames when their folder is readable from this
+    machine and writes the video next to them; otherwise downloads the frames
+    of render ``request_id`` and writes the video to a temporary folder here.
+    Needs ffmpeg on PATH or DAZ_MCP_FFMPEG.
+
+    Args:
+        output_dir: Folder holding the frames (as passed to daz_render_animation).
+        filename_pattern: Frame filename prefix (default "frame").
+        video: "mp4" (default) or "gif".
+        fps: Frames per second (1-120, default 24).
+        request_id: The animation render's id (rnd-...), used to fetch the
+            frames when DAZ Studio runs on another machine.
+
+    Returns:
+        ``{format, path, frames, fps, encodedOn: "local" | "fetched"}``.
+    """
+    fetch = _artifact_fetcher(request_id) if request_id else None
+    return await _video.encode(output_dir, filename_pattern, video, fps, fetch)
 
 
 

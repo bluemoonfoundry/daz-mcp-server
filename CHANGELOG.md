@@ -11,6 +11,17 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `daz_populate_crowd`, `daz_orient_crowd` and `daz_remove_crowd` (expert,
+  cinematic): fill a ground node with a background crowd in one call. Points
+  are scattered clear of `keep_out` nodes and split by the camera's focus
+  range: flat billboard cards (instanced, turned to the camera around Y) go
+  only where depth of field blurs them, optional real figures
+  (`sharp_figures`) where it is sharp. Figure `sources` are baked into cards
+  with Iray first. The crowd sits under one group node; `daz_remove_crowd`
+  takes it out (daz_undo can't). Live: 3 figures baked and 30 cards placed
+  in 37 s. Needs the dazpy `crowd`, `impostor` and `crowd_scene` modules.
+  (daz-mcp-server-dhu.11)
+
 - `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
   domain, expert profile): read the Qt modal dialog DAZ Studio is blocked on
   and click one of its buttons, so a session stuck on a prompt can continue.
@@ -18,8 +29,38 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   A tool that hits a dialog (HTTP 423) now names its title, message and
   buttons and the next step, instead of only the title.
   (daz-mcp-server-dhu.1)
+- `daz_render(canvases=["depth", "normal", ...], depth_png=8|16)`: extra Iray
+  passes written as EXR to `<name>_canvases/` next to the image, and the depth
+  pass as a normalized grayscale PNG (near = white, background black, with
+  `near_cm` / `far_cm`). Render Settings are restored after the render, even
+  when it fails. A Beauty canvas is made active for the render: without it
+  Studio saves the last canvas touched (e.g. Depth, clipped to 8 bits) as the
+  main image. Needs `wait=True` and Iray. (daz-mcp-server-dhu.17)
+- `daz_encode_frames` (render domain) and `daz_render_animation(video="mp4" |
+  "gif", fps=24)`: package a rendered PNG sequence with ffmpeg (H.264 yuv420p,
+  or a palette GIF). ffmpeg runs where the frames are readable; when DAZ Studio
+  is on another machine, the frames are fetched through the render's artifacts
+  (`request_id`) and encoded here. Needs ffmpeg on PATH or `DAZ_MCP_FFMPEG`.
+  (daz-mcp-server-dhu.15)
+- Lighting presets: moods `noir` and `sepia-flashback`
+  (`daz_set_mood_lighting`) and the visual style `horror-underlight`
+  (`daz_apply_visual_style`, key from below the face). Both tools accept `_`
+  for `-` in names. (daz-mcp-server-dhu.18)
+- `head_weight` (0-1) on `daz_look_at_point` / `daz_look_at_character`: the
+  share of the turn the head, neck and body take, the eyes doing the rest.
+  (daz-mcp-server-dhu.19)
+- `daz_get_performance_stats` reports `response_bytes` and `gap_before_ms`
+  per tool (the gap is approximate: it includes client overhead and human
+  time), and `response_bytes` per timeline entry. (daz-mcp-server-dhu.4)
 
 ### Changed
+
+- A timeout or "Studio is busy" answer now checks `GET /dialog` at once: if
+  a dialog is open (often one the call itself opened, such as Character Load
+  Options), the error names it with its buttons and points to
+  `daz_respond_to_dialog`, instead of only saying Studio may still be busy.
+  `daz_status` reads `GET /health`, so it reports `main_thread_state` and
+  `modal` too (falls back to `/status` on plugins without it).
 
 - `daz_undo` runs on dazpy's `undo_last(steps)` / `redo_last(steps)` and
   `undo_status()` instead of its own inline `DzUndoStack` script. Output is

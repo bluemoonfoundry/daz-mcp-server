@@ -138,3 +138,49 @@ async def test_reset_pose(scene):
 async def test_reset_pose_missing(scene):
     with pytest.raises(ToolError, match="Node not found"):
         await figure.daz_reset_pose("Ghost")
+
+
+def _share(chain, eyes=("l_eye", "r_eye", "lEye", "rEye")):
+    rest = 1.0
+    for bone, w in chain:
+        if bone not in eyes:
+            rest *= 1.0 - w
+    return 1.0 - rest
+
+
+@pytest.mark.parametrize("mode", ["head", "neck", "torso", "full"])
+@pytest.mark.parametrize("head_weight", [0.0, 0.25, 0.5, 0.9])
+async def test_head_weight_sets_the_body_share_of_the_turn(scene, mode, head_weight):
+    await figure.daz_look_at_point("Genesis 8 Female", 0, 160, 200, mode=mode,
+                                   head_weight=head_weight)
+    chain = scene.nodes["Genesis 8 Female"].look_calls[0][1]
+    assert _share(chain) == pytest.approx(head_weight, abs=1e-9)
+    assert [w for b, w in chain if b in ("lEye", "rEye")] == [1.0, 1.0]
+
+
+async def test_head_weight_keeps_the_order_of_involvement(scene):
+    await figure.daz_look_at_point("Genesis 8 Female", 0, 160, 200, mode="neck",
+                                   head_weight=0.3)
+    weights = dict(scene.nodes["Genesis 8 Female"].look_calls[0][1])
+    assert weights["neckLower"] == pytest.approx(weights["neckUpper"])
+    assert 0 < weights["neckLower"] < weights["head"]
+
+
+async def test_head_weight_one_turns_the_head_almost_fully(scene):
+    await figure.daz_look_at_point("Genesis 9", 0, 160, 200, head_weight=1.0)
+    chain = scene.nodes["Genesis 9"].look_calls[0][1]
+    assert _share(chain) == pytest.approx(0.999)
+
+
+async def test_head_weight_omitted_keeps_the_default_split(scene):
+    await figure.daz_look_at_character("Genesis 9", "Genesis 8 Female", mode="head")
+    assert dict(scene.nodes["Genesis 9"].look_calls[0][1])["head"] == 0.6
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    ({"head_weight": 1.5}, "between 0 and 1"),
+    ({"head_weight": 0.5, "mode": "eyes"}, "turns only the eyes"),
+])
+async def test_head_weight_validation(scene, kwargs, match):
+    with pytest.raises(ToolError, match=match):
+        await figure.daz_look_at_point("Genesis 9", 0, 0, 0, **kwargs)

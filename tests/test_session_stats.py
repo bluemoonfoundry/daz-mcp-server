@@ -166,3 +166,34 @@ async def test_reset_returns_the_stats_then_clears_them():
     assert second["total_calls"] == 0
     assert second["session"] is None
     assert "reset" not in second
+
+
+def test_response_bytes_are_summed_per_tool_and_listed_in_the_timeline():
+    _session_stats.record_call("a", 10.0, None, start=0.0, response_bytes=100)
+    _session_stats.record_call("a", 10.0, None, start=1.0, response_bytes=300)
+    _session_stats.record_call("b", 10.0, None, start=2.0)  # size not measured
+    stats = _session_stats.performance_stats()
+    assert stats["tools"]["a"]["response_bytes"] == {"total": 400, "avg": 200, "max": 300}
+    assert "response_bytes" not in stats["tools"]["b"]
+    assert [c.get("response_bytes") for c in stats["session"]["timeline"]] == [100, 300, None]
+
+
+def test_gap_before_ms_is_per_tool_and_zero_for_parallel_calls():
+    _session_stats.record_call("a", 1000.0, None, start=0.0)  # first call: no gap
+    _session_stats.record_call("b", 1000.0, None, start=3.0)  # 2 s after a ended
+    _session_stats.record_call("a", 500.0, None, start=3.5)   # overlaps b
+    _session_stats.record_call("a", 100.0, None, start=5.0)   # 1 s after b ended
+    stats = _session_stats.performance_stats()
+    assert stats["tools"]["b"]["gap_before_ms"] == {"avg": 2000.0, "max": 2000.0}
+    assert stats["tools"]["a"]["gap_before_ms"] == {"avg": 500.0, "max": 1000.0}
+    assert "rough proxy" in stats["notes"]["gap_before_ms"]
+
+
+async def test_middleware_measures_response_size():
+    async with Client(_server()) as client:
+        await client.call_tool("ok_tool", {"x": 1})
+        with pytest.raises(Exception):
+            await client.call_tool("failing_tool", {"label": "Genesis 9"})
+    tools = _session_stats.performance_stats()["tools"]
+    assert tools["ok_tool"]["response_bytes"]["max"] > 0
+    assert tools["failing_tool"]["response_bytes"]["max"] >= len("Node not found: Genesis 9")

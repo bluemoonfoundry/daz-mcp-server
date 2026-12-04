@@ -92,7 +92,7 @@ def test_daz_status_includes_compatibility():
     from daz_mcp_server.tools import utility
 
     client = MagicMock()
-    client.status = AsyncMock(return_value={"running": True, "version": "2.12.0"})
+    client.health = AsyncMock(return_value={"running": True, "version": "2.12.0"})
     client.capabilities = AsyncMock(return_value={})
     with patch.object(utility, "get_async_daz_client", return_value=client):
         result = asyncio.run(utility.daz_status())

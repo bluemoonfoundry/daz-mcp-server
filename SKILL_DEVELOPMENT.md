@@ -20,7 +20,7 @@ The content browser (`DAZ_CONTENT_BROWSER_URL`) is a separate service, reached w
 - `_shots.py` — scene lookups and result helpers for the cinematic tools (shots themselves come from `dazpy.shot_library`)
 - `_emotions.py`, `genesis_bones.json` — emotion definitions and per-generation bone names
 - `_ui_automation.py` — Windows UI Automation: dialog fallbacks (`daz_save_wearable_preset(use_ui_automation=True)`, `daz_save_modifier_asset`) and dialog confirmations
-- `tools/__init__.py` — imports all 20 tool modules (180 tools total)
+- `tools/__init__.py` — imports all 20 tool modules (184 tools total)
 - `tools/<module>.py` — each module imports `mcp` from `_mcp` and registers `@mcp.tool()` functions
 
 ## Adding a New Tool

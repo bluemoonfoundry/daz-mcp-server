@@ -23,7 +23,11 @@ BUDGETS = {
     # 262,000 before the BlackByteDE fork harvest (daz-mcp-server-949), which adds
     # expert-only tools; set from its measured size, with a little headroom.
     # 274,500 before daz_get_dialog / daz_respond_to_dialog (daz-mcp-server-dhu.1).
-    "expert": 277_000,
+    # 277,000 before the dhu.18 presets, dhu.19 head_weight on both look-at tools,
+    # dhu.17 render canvases and dhu.15 video packaging (daz_encode_frames).
+    # 281,000 before the dhu.11 crowd tools (daz_populate_crowd, daz_orient_crowd,
+    # daz_remove_crowd).
+    "expert": 284_500,
 }
 
 
@@ -31,7 +35,8 @@ BUDGETS = {
 def test_profile_stays_within_its_context_budget(profile, budget):
     total = sum(profile_budget.measure(profile).values())
     assert total <= budget, (
-        f"{profile} tool list is {total:,} chars (budget {budget:,}). Trim descriptions "
+        f"{profile} tool list is {total:,} chars, ~{total // 4:,} tokens "
+        f"(budget {budget:,} chars, ~{budget // 4:,} tokens). Trim descriptions "
         "(move examples to guides/tool_examples.md) or raise the budget deliberately."
     )
 

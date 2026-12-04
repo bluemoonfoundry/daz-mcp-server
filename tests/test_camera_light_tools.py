@@ -194,3 +194,18 @@ async def test_mood_and_time_of_day(scene):
     assert r["lights_adjusted"] == 2 and r["mood"] == "romantic"
     r = await cl.daz_apply_time_of_day("noon")
     assert r["lights_adjusted"] == 2
+
+
+@pytest.mark.parametrize("mood, intensity, color", [
+    ("noir", 1.0, [235, 235, 240]),
+    ("sepia_flashback", 0.9, [230, 190, 140]),
+    ("Sepia-Flashback", 0.9, [230, 190, 140]),
+])
+async def test_new_mood_presets(scene, mood, intensity, color):
+    r = await cl.daz_set_mood_lighting(mood)
+    assert (r["mood"], r["intensity"], r["color"]) == (
+        mood.lower().replace("_", "-"), intensity, color)
+
+
+def test_golden_hour_means_the_same_as_a_mood_and_a_time_of_day():
+    assert cl.MOOD_PRESETS["golden-hour"] == cl.TIME_OF_DAY_PRESETS["golden-hour"]

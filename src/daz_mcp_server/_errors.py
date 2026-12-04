@@ -10,7 +10,7 @@ from fastmcp.exceptions import ToolError
 
 import dazpy.exceptions as daz_exc
 
-from ._client import DAZ_TIMEOUT, TOKEN_FILE
+from ._client import DAZ_TIMEOUT, TOKEN_FILE, daz_client_options
 from ._compat import incompatible_note
 
 _T = TypeVar("_T")
@@ -33,13 +33,20 @@ def handle_dazpy_error(exc: Exception) -> None:
             "Cannot connect to DAZ Studio. Ensure DAZ Studio is running with "
             "the DazScriptServer plugin active."
         ) from exc
+    if isinstance(exc, (daz_exc.TimeoutError, daz_exc.DazBusyError)):
+        # A script can open a dialog itself (a load that asks a question), and
+        # then the call just times out or later calls see "busy". Ask GET
+        # /dialog straight away so the model learns which dialog it is.
+        modal = _open_dialog()
+        if modal:
+            raise ToolError(_modal_message(modal, str(exc))) from exc
     if isinstance(exc, daz_exc.TimeoutError):
         raise ToolError(
             f"No answer from DAZ Studio within {DAZ_TIMEOUT:g}s. If this call ran a "
             "script, it may still be running in DAZ Studio (or waiting on a dialog "
             "there), and Studio answers nothing else until it finishes. Don't retry "
-            "with other DAZ tools: wait, and check daz_status (its script_running_ms "
-            "shows a script still running) if you have it. Run long work as a job "
+            "with other DAZ tools: wait, and check daz_status (main_thread_state and "
+            "modal show a script still running or a dialog) if you have it. Run long work as a job "
             "(daz_submit_script, daz_run_script_job), or raise DAZ_TIMEOUT."
         ) from exc
     if isinstance(exc, daz_exc.AuthenticationError):
@@ -90,15 +97,40 @@ def handle_dazpy_error(exc: Exception) -> None:
     ) from exc
 
 
+def _open_dialog() -> dict | None:
+    """The dialog DAZ Studio is blocked on (GET /dialog), or None.
+
+    Its own short-timeout client: the error path must not wait DAZ_TIMEOUT
+    again, nor share the main client's session. Any failure means "unknown".
+    """
+    # pylint: disable=import-outside-toplevel
+    from dazpy import DazClient
+
+    try:
+        client = DazClient(**{**daz_client_options(), "timeout": 3.0,
+                              "check_version": False, "on_version_check": None})
+        try:
+            modal = client.dialog()
+        finally:
+            client.close()
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    return modal if isinstance(modal, dict) and modal.get("active") else None
+
+
 def _modal_blocked_message(exc: Exception) -> str:
     """Name the dialog Studio is waiting on and how to get past it."""
     modal = getattr(exc, "modal", None)  # dazpy's ModalBlockedError carries it
-    modal = modal if isinstance(modal, dict) else {}
+    return _modal_message(modal if isinstance(modal, dict) else {}, str(exc))
+
+
+def _modal_message(modal: dict, fallback: str) -> str:
+    """The ToolError text for a dialog snapshot (title, message, buttons)."""
     title = str(modal.get("title") or "")
     buttons = [str(b) for b in modal.get("buttons") or []]
     message = str(modal.get("message") or "").strip()
     if not title and not buttons:
-        return (f"{exc}. DAZ Studio answers nothing until the dialog is closed. "
+        return (f"{fallback}. DAZ Studio answers nothing until the dialog is closed. "
                 "Read it with daz_get_dialog and answer it with daz_respond_to_dialog, "
                 "or ask the user to answer it in DAZ Studio.")
     parts = [f'DAZ Studio is waiting on a dialog titled "{title}"']

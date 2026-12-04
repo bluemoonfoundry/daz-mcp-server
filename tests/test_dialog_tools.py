@@ -96,3 +96,36 @@ def test_modal_blocked_error_without_snapshot():
     with pytest.raises(ToolError) as excinfo:
         handle_dazpy_error(exc)
     assert "daz_get_dialog" in str(excinfo.value)
+
+
+# --- a timeout or busy answer while a dialog is open (the call opened it) -----
+
+def _with_dialog(monkeypatch, snapshot):
+    from daz_mcp_server import _errors
+    monkeypatch.setattr(_errors, "_open_dialog", lambda: snapshot)
+
+
+@pytest.mark.parametrize("exc", [
+    daz_exc.TimeoutError("timed out"),
+    daz_exc.StudioBusyError("busy", reason="main thread busy"),
+])
+def test_timeout_or_busy_names_the_open_dialog(monkeypatch, exc):
+    snap = {"active": True, "title": "Character Load Options", "message": "Loading a preset...",
+            "buttons": ["Accept", "Cancel"]}
+    _with_dialog(monkeypatch, snap)
+    with pytest.raises(ToolError) as info:
+        handle_dazpy_error(exc)
+    text = str(info.value)
+    assert 'dialog titled "Character Load Options"' in text
+    assert "Accept, Cancel" in text and "daz_respond_to_dialog" in text
+
+
+def test_timeout_without_a_dialog_keeps_the_timeout_message(monkeypatch):
+    _with_dialog(monkeypatch, None)
+    with pytest.raises(ToolError, match="No answer from DAZ Studio"):
+        handle_dazpy_error(daz_exc.TimeoutError("timed out"))
+
+
+def test_open_dialog_probe_is_quiet_when_studio_is_unreachable():
+    from daz_mcp_server import _errors  # conftest points the probe at a closed port
+    assert _errors._open_dialog() is None

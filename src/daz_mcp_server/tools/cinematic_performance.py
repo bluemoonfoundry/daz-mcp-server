@@ -1,5 +1,6 @@
 """Cinematic performance tools: scenes from a description, conversations,
-character paths and formations, choreography, and timed expressions.
+character paths and formations, choreography, timed expressions and
+background crowds.
 
 Split out of the former tools/cinematic.py; tool names are unchanged.
 """
@@ -14,11 +15,12 @@ from dazpy.exceptions import NodeNotFoundError
 from dazpy.math3 import Vec3
 from dazpy.shots import Shot
 
-from .._annotations import CREATE, EDIT
+from .._annotations import CREATE, DESTRUCTIVE, EDIT
 from .._mcp import mcp
 from .._client import get_scene
 from .._errors import run_tool
 from .. import _cinematic_staging as _staging
+from .. import _crowd
 from .. import _shots
 from .._emotions import AXIS_BY_PROPERTY, _EMOTION_DEFINITIONS, resolve_bone
 
@@ -738,3 +740,92 @@ def _time_expression(label: str, emotion: str, intensity: float,
             "notFound": not_found, "bodyNotFound": body_missing,
             "keyframesSet": face_keys + body_keys,
             "durationFrames": frames[3] - frames[0], "holdFrames": frames[2] - frames[1]}
+
+
+# ---------------------------------------------------------------------------
+# Background crowds (dhu.11)
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=CREATE)
+async def daz_populate_crowd(
+    ground: str,
+    camera: str,
+    sources: list[str],
+    count: int = 30,
+    min_spacing: float = 80.0,
+    keep_out: list[str] | None = None,
+    sharp_figures: list[str] | None = None,
+    max_figures: int = 4,
+    label: str = "Crowd",
+    seed: int = 0,
+    scale_jitter: float = 0.05,
+    allow_sharp_cards: bool = False,
+) -> dict[str, Any]:
+    """Fill the ground with a background crowd: flat cards where the camera's
+    depth of field blurs them, real figures (optional) where it is sharp.
+
+    Scatters ``count`` points over ``ground``'s footprint (``min_spacing`` cm
+    apart, clear of ``keep_out`` nodes), splits them by the camera's focus range
+    and places one instanced billboard per blurred point, turned to the camera
+    around Y. A figure in ``sources`` is baked into a card first (Iray, front
+    view) and removed; other sources are used as cards. Everything goes under a
+    group node ``label``; daz_undo cannot remove it, daz_remove_crowd can.
+
+    Args:
+        ground: Node whose X/Z footprint is the crowd area (its top is the floor).
+        camera: Camera label. Needs depth of field on (or allow_sharp_cards).
+        sources: Billboard cards and/or figures to bake; members are spread
+            evenly over them, so use 3+ to avoid visible repeats.
+        count: Points to scatter (fewer if the area runs out of room).
+        min_spacing: Minimum distance between members (cm).
+        keep_out: Nodes (heroes, furniture) to keep the crowd away from.
+        sharp_figures: .duf files loaded as real figures on sharp-zone points.
+        max_figures: Most real figures to load (each takes seconds).
+        label: Group node name for the crowd; must be new.
+        seed: Same seed, same crowd.
+        scale_jitter: Random size variation, as a fraction (0.05 = +/-5%).
+        allow_sharp_cards: Place cards even with depth of field off.
+
+    Returns:
+        ``{label, cards, cardsBySource, figures, skippedSharpPoints,
+        pointsBehindCamera, sharpRange, baked, buildMs, removeWith, reorientWith}``.
+    """
+    if count < 1 or min_spacing <= 0 or max_figures < 0 or not 0 <= scale_jitter < 1:
+        raise ToolError("count must be >= 1, min_spacing > 0, max_figures >= 0, "
+                        "scale_jitter in [0, 1)")
+    if not sources:
+        raise ToolError("sources needs at least one card or figure label")
+    return await run_tool(lambda: _crowd.populate(
+        ground, camera, sources, count=count, min_spacing=min_spacing,
+        keep_out=keep_out or [], sharp_figures=sharp_figures or [], max_figures=max_figures,
+        label=label, seed=seed, scale_jitter=scale_jitter,
+        allow_sharp_cards=allow_sharp_cards, bake_height_px=384))
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_orient_crowd(label: str, camera: str) -> dict[str, Any]:
+    """Turn a crowd's cards to face ``camera`` again, around the vertical axis
+    only; run after moving the camera. Real figures in the crowd stay put.
+
+    Args:
+        label: The crowd's group node (as passed to daz_populate_crowd).
+        camera: Camera label.
+
+    Returns:
+        ``{label, camera, turned}`` (cards and instances turned).
+    """
+    return await run_tool(lambda: _crowd.orient(label, camera))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_remove_crowd(label: str) -> dict[str, Any]:
+    """Remove a crowd made by daz_populate_crowd: its group node and everything
+    under it (cards, instances, figures). daz_undo cannot do this.
+
+    Args:
+        label: The crowd's group node.
+
+    Returns:
+        ``{label, removedNodes}``.
+    """
+    return await run_tool(lambda: _crowd.remove(label))

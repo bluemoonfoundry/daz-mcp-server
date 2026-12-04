@@ -222,7 +222,13 @@ VISUAL_STYLES: dict[str, tuple[float, float, float, float, float, float, str]] =
                     "Natural-feeling, moderate contrast — realistic interview look"),
     "fantasy": (3500, 0.4, 1.2, 35, -145, 0.7,
                 "Ethereal, glowing rim, soft key — fantasy/magical"),
+    "horror-underlight": (3000, 0.05, 0.3, 0, -160, 0.2,
+                          "Key from below the face, almost no fill — campfire/horror"),
 }
+
+# Key light height relative to the subject point (cm); styles not listed use 60.
+# The subject point sits 130 cm above the node, so -110 puts the key near the floor.
+KEY_HEIGHT: dict[str, float] = {"horror-underlight": -110.0}
 
 
 def _place(scene: Any, label: str, subject: dict, angle: float, height: float, dist: float,
@@ -246,7 +252,8 @@ def visual_style(name: str, subject_label: str | None, intensity: float) -> dict
         subject = {"x": pos["x"], "y": pos["y"] + 130.0, "z": pos["z"]}
     key = round(style[0] * intensity)
     flux = {"key": key, "fill": round(key * style[1]), "rim": round(key * style[2])}
-    _place(scene, "Style_Key", subject, style[3], subject["y"] + 60, 250, key, style[5])
+    key_height = subject["y"] + KEY_HEIGHT.get(name, 60.0)
+    _place(scene, "Style_Key", subject, style[3], key_height, 250, key, style[5])
     _place(scene, "Style_Fill", subject, style[3] - 120, subject["y"] + 20, 300, flux["fill"],
            min(1.0, style[5] + 0.2))
     _place(scene, "Style_Rim", subject, style[4], subject["y"] + 80, 200, flux["rim"], style[5])
