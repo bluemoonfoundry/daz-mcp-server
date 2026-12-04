@@ -22,7 +22,7 @@ from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
 from .. import _video
 from .._render_canvases import (
-    CANVAS_RESTORE, CANVAS_SETUP, canvas_results, canvas_types)
+    CANVAS_RESTORE, CANVAS_SETUP, canvas_results, canvas_types, fetch_canvas)
 
 
 # One waiting tool call returns before most MCP clients' tool-call timeouts
@@ -243,7 +243,8 @@ async def daz_render(
             shadow, ambientocclusion, materialid, objectid, texturecoordinate,
             worldposition). Needs wait=True; Render Settings are restored after.
         depth_png: 8 or 16: also write the depth canvas as a grayscale PNG
-            (near = white, background black) next to its EXR.
+            (near = white, background black) next to its EXR, or in a temp
+            folder here if Studio is remote.
 
     Returns:
         wait=True: ``{success, outputPath, request_id, result}``, plus
@@ -279,8 +280,11 @@ async def daz_render(
         done = await _render_and_wait(params, idempotency_key)
     finally:
         await run_tool(lambda: get_daz_client().execute(CANVAS_RESTORE, {"state": state}))
+    request_id = done.get("request_id")
+    fetch = ((lambda kind: fetch_canvas(get_daz_client(), request_id, kind))
+             if request_id else None)
     return {"success": True, "outputPath": path, **done,
-            **canvas_results(path, types, depth_png)}
+            **await run_tool(lambda: canvas_results(path, types, depth_png, fetch))}
 
 
 

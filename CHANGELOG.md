@@ -42,7 +42,11 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   `near_cm` / `far_cm`). Render Settings are restored after the render, even
   when it fails. A Beauty canvas is made active for the render: without it
   Studio saves the last canvas touched (e.g. Depth, clipped to 8 bits) as the
-  main image. Needs `wait=True` and Iray. (daz-mcp-server-dhu.17)
+  main image. Needs `wait=True` and Iray. (daz-mcp-server-dhu.17) When
+  DAZ Studio runs on another machine, `depth_png` downloads the Depth EXR
+  through `/artifacts` (a DazScriptServer that lists canvases as artifacts)
+  and writes the PNG to a temp folder on the MCP host; `depthPng.fetchedFrom`
+  names the EXR on Studio's disk. (daz-mcp-server-dhu.22)
 - `daz_encode_frames` (render domain) and `daz_render_animation(video="mp4" |
   "gif", fps=24)`: package a rendered PNG sequence with ffmpeg (H.264 yuv420p,
   or a palette GIF). ffmpeg runs where the frames are readable; when DAZ Studio

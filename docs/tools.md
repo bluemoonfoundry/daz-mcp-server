@@ -2656,7 +2656,8 @@ Args:
         shadow, ambientocclusion, materialid, objectid, texturecoordinate,
         worldposition). Needs wait=True; Render Settings are restored after.
     depth_png: 8 or 16: also write the depth canvas as a grayscale PNG
-        (near = white, background black) next to its EXR.
+        (near = white, background black) next to its EXR, or in a temp
+        folder here if Studio is remote.
 
 Returns:
     wait=True: ``{success, outputPath, request_id, result}``, plus

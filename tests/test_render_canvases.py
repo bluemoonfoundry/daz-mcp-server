@@ -114,10 +114,25 @@ class _FakeClient:
     def __init__(self, state):
         self.state = state
         self.calls = []
+        self.artifacts = []
+        self.remote = None
+        self.listed = []
+        self.downloaded = []
 
     def execute(self, script, args=None):
         self.calls.append(("setup" if "concat" in script else "restore", args))
         return SimpleNamespace(value=self.state if "concat" in script else True)
+
+    def list_artifacts(self, request_id):
+        self.listed.append(request_id)
+        return {"request_id": request_id, "artifacts": self.artifacts}
+
+    def download_artifact(self, request_id, artifact_id, dest):
+        self.downloaded.append((request_id, artifact_id))
+        art = next(a for a in self.artifacts if a["artifact_id"] == artifact_id)
+        with open(dest, "wb") as f:
+            f.write((self.remote / art["filename"]).read_bytes())
+        return dest
 
 
 @pytest.fixture
@@ -173,8 +188,34 @@ async def test_depth_png_reports_a_missing_exr(fake, monkeypatch):
     async def no_files(params, key=None):
         return {"request_id": "rnd-2", "result": {}}
     monkeypatch.setattr(render, "_render_and_wait", no_files)
+    fake.client.artifacts = []  # an older plugin lists no canvases
     out = await render.daz_render(fake.out, depth_png=16)
     assert "not on this machine" in out["depthPngError"]
+    assert fake.client.listed == ["rnd-2"]
+
+
+async def test_depth_png_downloads_the_exr_when_studio_is_remote(fake, monkeypatch, tmp_path):
+    remote = tmp_path / "studio"
+    remote.mkdir()
+    write_exr(remote / "shot-Depth-Depth.exr", 2, 1, [40.0, 80.0])
+
+    async def remote_render(params, key=None):
+        return {"request_id": "rnd-3", "result": {}}
+    monkeypatch.setattr(render, "_render_and_wait", remote_render)
+    fake.client.artifacts = [
+        {"artifact_id": "0", "kind": "render", "available": True, "filename": "shot.png"},
+        {"artifact_id": "1", "kind": "canvas", "label": "Normal", "available": True,
+         "filename": "shot-Normal-Normal.exr"},
+        {"artifact_id": "2", "kind": "canvas", "label": "Depth", "available": True,
+         "filename": "shot-Depth-Depth.exr"},
+    ]
+    fake.client.remote = remote
+    out = await render.daz_render("D:/elsewhere/shot.png", depth_png=8)
+    assert fake.client.downloaded == [("rnd-3", "2")]
+    png = out["depthPng"]
+    assert png["near_cm"] == 40.0
+    assert png["fetchedFrom"].endswith("shot_canvases/shot-Depth-Depth.exr")
+    assert png["path"].endswith("shot-Depth-Depth.png") and "daz-mcp-canvas-" in png["path"]
 
 
 async def test_no_canvases_means_no_setup(fake):

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+import tempfile
+from typing import Any, Callable
 
 from fastmcp.exceptions import ToolError
 
@@ -77,20 +78,49 @@ def canvas_paths(output_path: str, types: list[str]) -> dict[str, str]:
     return {t.lower(): f"{root}{sep}{base}-{t}-{t}.exr" for t in types}
 
 
-def canvas_results(output_path: str, types: list[str],
-                    depth_png: int | None) -> dict[str, Any]:
-    """Canvas paths, plus a normalized depth PNG when asked and readable here."""
+def fetch_canvas(client: Any, request_id: str, canvas_type: str) -> str | None:
+    """Download a render's *canvas_type* EXR through /artifacts into a temp folder.
+
+    For a DAZ Studio on another machine (dhu.14: local first, then fetch). The
+    plugin lists canvases as ``kind`` ``canvas`` artifacts labelled with their
+    type (dhu.22); an older plugin lists none, and this returns None.
+    """
+    listing = client.list_artifacts(request_id)
+    for art in listing.get("artifacts") or []:
+        if (art.get("kind") == "canvas" and art.get("available")
+                and str(art.get("label") or "").lower() == canvas_type.lower()):
+            name = os.path.basename(str(art.get("filename") or f"{canvas_type}.exr"))
+            dest = os.path.join(tempfile.mkdtemp(prefix="daz-mcp-canvas-"), name)
+            client.download_artifact(request_id, art["artifact_id"], dest)
+            return dest
+    return None
+
+
+def canvas_results(output_path: str, types: list[str], depth_png: int | None,
+                   fetch: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+    """Canvas paths, plus a normalized depth PNG when asked.
+
+    The PNG is made from the Depth EXR where Studio wrote it when that path is
+    readable here; otherwise *fetch* ("Depth" -> local EXR path or None)
+    downloads it, and the PNG goes next to the downloaded copy on this machine.
+    """
     paths = canvas_paths(output_path, types)
     out: dict[str, Any] = {"canvases": paths}
-    if depth_png and "depth" in paths:
-        exr = paths["depth"]
-        if os.path.exists(exr):
-            png = exr[:-4] + ".png"
-            try:
-                out["depthPng"] = _exr.depth_to_png(exr, png, depth_png)
-            except (_exr.ExrError, OSError) as exc:
-                out["depthPngError"] = str(exc)
-        else:
-            out["depthPngError"] = ("The Depth EXR is not on this machine (DAZ Studio runs "
-                                    "elsewhere), so no PNG was made; copy it and convert there.")
+    if not (depth_png and "depth" in paths):
+        return out
+    exr, fetched = paths["depth"], False
+    if not os.path.exists(exr):
+        exr = fetch("Depth") if fetch else None
+        fetched = exr is not None
+    if exr is None:
+        out["depthPngError"] = ("The Depth EXR is not on this machine (DAZ Studio runs "
+                                "elsewhere) and this DAZ Studio plugin does not list canvases "
+                                "as artifacts, so no PNG was made; copy it and convert there.")
+        return out
+    try:
+        out["depthPng"] = _exr.depth_to_png(exr, exr[:-4] + ".png", depth_png)
+        if fetched:
+            out["depthPng"]["fetchedFrom"] = paths["depth"]
+    except (_exr.ExrError, OSError) as exc:
+        out["depthPngError"] = str(exc)
     return out
