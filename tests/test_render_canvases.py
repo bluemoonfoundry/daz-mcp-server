@@ -118,10 +118,11 @@ class _FakeClient:
         self.remote = None
         self.listed = []
         self.downloaded = []
+        self.restored = True
 
     def execute(self, script, args=None):
         self.calls.append(("setup" if "concat" in script else "restore", args))
-        return SimpleNamespace(value=self.state if "concat" in script else True)
+        return SimpleNamespace(value=self.state if "concat" in script else self.restored)
 
     def list_artifacts(self, request_id):
         self.listed.append(request_id)
@@ -238,3 +239,41 @@ async def test_non_iray_renderer_is_reported(fake):
     fake.client.state = None
     with pytest.raises(ToolError, match="Iray"):
         await render.daz_render(fake.out, canvases=["depth"])
+
+
+# --- dhu.26: script GC frees canvas definitions -----------------------------------
+
+async def test_a_dead_canvas_list_is_refused_before_rendering(fake):
+    fake.client.state = {"error": "dead", "count": 2, "dead": 1}
+    with pytest.raises(ToolError, match="restart DAZ Studio"):
+        await render.daz_render(fake.out, canvases=["depth"])
+    assert [c[0] for c in fake.client.calls] == ["setup"]
+    assert fake.renders == []
+
+
+async def test_a_canvas_studio_does_not_create_is_reported(fake):
+    fake.client.state = {"error": "create", "canvas": "Depth"}
+    with pytest.raises(ToolError, match="Depth canvas"):
+        await render.daz_render(fake.out, canvases=["depth"])
+    assert fake.renders == []
+
+
+async def test_dead_entries_found_on_restore_are_reported(fake):
+    fake.client.restored = {"dead": 2}
+    out = await render.daz_render(fake.out, canvases=["normal"])
+    assert "2 deleted canvas" in out["canvasWarning"]
+
+
+def test_canvas_scripts_pin_what_they_touch():
+    from daz_mcp_server._render_canvases import CANVAS_RESTORE, CANVAS_SETUP
+    for script in (CANVAS_SETUP, CANVAS_RESTORE):
+        assert "globalThis.__dazMcpCanvasPins" in script
+        assert "pin(h.getCanvasDefinition(k))" in script
+        # findCanvasDefinition(name, false) walks the list and crashed Studio on a
+        # dead entry; lookups go through walk() instead.
+        assert ", false)" not in script
+        assert "clearCanvasDefinitions" not in script
+    # Creation happens only after walk() found no dead entry, and is pinned at once.
+    assert CANVAS_SETUP.index("if (list.dead) return") < CANVAS_SETUP.index(
+        "pin(h.findCanvasDefinition(want[t], true))")
+    assert "findCanvasDefinition" not in CANVAS_RESTORE

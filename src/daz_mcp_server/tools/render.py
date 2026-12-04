@@ -22,7 +22,8 @@ from .._client import get_async_daz_client, get_daz_client, get_scene
 from .._errors import handle_dazpy_error, run_tool
 from .. import _video
 from .._render_canvases import (
-    CANVAS_RESTORE, CANVAS_SETUP, canvas_results, canvas_types, fetch_canvas)
+    CANVAS_RESTORE, CANVAS_SETUP, DEAD_CANVAS_HINT, canvas_results, canvas_types, fetch_canvas,
+    setup_error)
 
 
 # One waiting tool call returns before most MCP clients' tool-call timeouts
@@ -276,15 +277,21 @@ async def daz_render(
     if state is None:
         raise ToolError("Canvases need the Iray renderer: set engine='iray' or switch "
                         "Render Settings to NVIDIA Iray.")
+    if state.get("error"):
+        raise setup_error(state)
     try:
         done = await _render_and_wait(params, idempotency_key)
     finally:
-        await run_tool(lambda: get_daz_client().execute(CANVAS_RESTORE, {"state": state}))
+        restored = await run_tool(lambda: get_daz_client().execute(
+            CANVAS_RESTORE, {"state": state}).value)
     request_id = done.get("request_id")
     fetch = ((lambda kind: fetch_canvas(get_daz_client(), request_id, kind))
              if request_id else None)
-    return {"success": True, "outputPath": path, **done,
-            **await run_tool(lambda: canvas_results(path, types, depth_png, fetch))}
+    out = {"success": True, "outputPath": path, **done,
+           **await run_tool(lambda: canvas_results(path, types, depth_png, fetch))}
+    if isinstance(restored, dict) and restored.get("dead"):
+        out["canvasWarning"] = DEAD_CANVAS_HINT.format(dead=restored["dead"])
+    return out
 
 
 

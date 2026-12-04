@@ -533,6 +533,13 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_render(canvases=...)` could crash DAZ Studio 6 on a later render. Canvas
+  definitions have no Qt parent, so the script engine's garbage collector
+  freed the ones a script had touched while Render Settings still listed them;
+  the next lookup crashed in `QV4::QObjectWrapper::wrap`. The setup and
+  restore scripts now keep every canvas they touch referenced, find canvases
+  by walking the list instead of `findCanvasDefinition`, and refuse with a
+  "restart DAZ Studio" error when the list already holds a freed entry.
 - `daz_apply_material_preset` refused stock presets that load fine: the
   missing-maps preflight did not decode DSON's percent-encoded paths (`%20`)
   and treated `image_library` ids (`"X.jpg"`) as file paths. Fork Bug 23.
