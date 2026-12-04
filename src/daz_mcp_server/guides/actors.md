@@ -21,6 +21,7 @@ its exact arguments and values.
 - `daz_look_at_character`, `daz_look_at_point`: Cascading rotation (eyes to torso, by `mode`). Rotations are absolute and clamp to the bones' limits (Genesis head twist ±22°).
 - `daz_reach_toward`: Pseudo-IK for arms.
 - `daz_interactive_pose`: Two-character poses: `face-each-other`, `hug`, `shoulder-arm`, `handshake`.
+- `daz_sit_on`: Seat a figure on a chair, sofa or bed. Load a sitting pose first (it moves and turns the figure, it does not bend the legs); check `passed` / `fit_check` (pelvis gap, penetration in cm). Sofas and benches seat at the middle; pass `footprint` for one cushion.
 - `daz_reset_pose`: Clear all pose values to default.
 - `daz_save_pose` / `daz_load_pose`: Save/restore figure poses to/from file.
 - `daz_save_pose_preset`: Save the pose (or an animated range) as a Content Library Pose Preset.

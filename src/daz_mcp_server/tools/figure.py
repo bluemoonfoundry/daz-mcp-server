@@ -310,6 +310,55 @@ async def daz_interactive_pose(
         char1_label, char2_label, interaction_type, distance))
 
 
+@mcp.tool(annotations=EDIT)
+async def daz_sit_on(
+    character_label: str,
+    prop_label: str,
+    footprint: list[float] | None = None,
+    turn: bool = True,
+    max_gap: float = 2.0,
+    max_penetration: float = 1.0,
+) -> dict[str, Any]:
+    """Seat a figure already in a sitting pose on a chair, sofa or bed prop.
+
+    Finds the seat from the prop's geometry (a chair's backrest is not the
+    seat), turns the figure away from the backrest, puts its pelvis on the
+    surface and measures the fit. Moves and turns only: load a sitting pose
+    first. Sofas and benches seat at the middle unless footprint picks a spot.
+
+    Args:
+        character_label: Label of the figure.
+        prop_label: Label or name of the chair, sofa, bed or other support.
+        footprint: Optional [min_x, min_z, max_x, max_z] (world cm) to search.
+        turn: False keeps the figure's facing (default True).
+        max_gap: Fit limit (cm) between buttocks and seat (default 2).
+        max_penetration: Fit limit (cm) for sinking into the seat (default 1).
+
+    Returns: success, passed (fit within limits), seat_point [x,y,z],
+    yaw_degrees, against_back, fit_check {pelvis_gap, penetration, ...},
+    surface, plans (facings tried, best first), interaction.
+    """
+    if footprint is not None:
+        if len(footprint) != 4:
+            raise ToolError("footprint must be [min_x, min_z, max_x, max_z]; "
+                            f"got {len(footprint)} numbers")
+        min_x, min_z, max_x, max_z = (float(v) for v in footprint)
+        if min_x >= max_x or min_z >= max_z:
+            raise ToolError("footprint must be [min_x, min_z, max_x, max_z] with min < max; "
+                            f"got {footprint}")
+        bounds: tuple[float, float, float, float] | None = (min_x, min_z, max_x, max_z)
+    else:
+        bounds = None
+
+    def _run() -> dict[str, Any]:
+        from dazpy import seat  # pylint: disable=import-outside-toplevel
+        result = seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
+                             turn=turn, max_gap=max_gap, max_penetration=max_penetration)
+        return {"success": True, "passed": result.passed, **result.to_dict()}
+
+    return await run_tool(_run)
+
+
 # ---------------------------------------------------------------------------
 # Pose reset / save / load
 # ---------------------------------------------------------------------------

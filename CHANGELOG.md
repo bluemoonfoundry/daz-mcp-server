@@ -21,6 +21,13 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   takes it out (daz_undo can't). Live: 3 figures baked and 30 cards placed
   in 37 s. Needs the dazpy `crowd`, `impostor` and `crowd_scene` modules.
   (daz-mcp-server-dhu.11)
+- `daz_sit_on(character_label, prop_label, footprint, turn, max_gap,
+  max_penetration)` (expert, figure): seat a figure that is already in a
+  sitting pose on a chair, sofa or bed. The seat comes from the prop's
+  geometry (not its bounding box, which is the backrest on most chairs); the
+  figure is turned away from the backrest, placed on the surface and the fit
+  measured (`passed`, `fit_check` with pelvis gap and penetration in cm).
+  Needs the dazpy `seat` module. (daz-mcp-server-dhu.23)
 
 - `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
   domain, expert profile): read the Qt modal dialog DAZ Studio is blocked on

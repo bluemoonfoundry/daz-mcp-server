@@ -27,7 +27,8 @@ BUDGETS = {
     # dhu.17 render canvases and dhu.15 video packaging (daz_encode_frames).
     # 281,000 before the dhu.11 crowd tools (daz_populate_crowd, daz_orient_crowd,
     # daz_remove_crowd).
-    "expert": 284_500,
+    # 284,500 before daz_sit_on (daz-mcp-server-dhu.23).
+    "expert": 285_500,
 }
 
 
