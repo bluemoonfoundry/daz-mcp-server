@@ -320,6 +320,7 @@ async def daz_sit_on(
     near: list[float] | None = None,
     max_gap: float = 2.0,
     max_penetration: float = 1.0,
+    include_clothing: bool = False,
 ) -> dict[str, Any]:
     """Seat a figure already in a sitting pose on a chair, sofa or bed prop.
 
@@ -338,10 +339,17 @@ async def daz_sit_on(
         near: [x, z] world cm: sit in the seat nearest this point. Not with seat.
         max_gap: Fit limit (cm) between buttocks and seat (default 2).
         max_penetration: Fit limit (cm) for sinking into the seat (default 1).
+        include_clothing: Also check the visible clothing, shoes and hair the
+            figure wears for sinking into the seat or the arm rests/backrest
+            (default False; fitted clothes stay within the limit, a thick
+            coat, skirt or gown may not). Slower on heavy outfits; long hair
+            through a backrest counts as an obstacle.
 
     Returns: success, passed (fit within limits), seat_point [x,y,z],
     yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
-    penetration, ...}, surface, plans (facings tried, best first), interaction.
+    penetration, ..., clothing_checked, penetrating_node and obstacle_node
+    (the worst figure or item)}, surface, plans (facings tried, best first),
+    interaction.
     """
     if seat is not None and near is not None:
         raise ToolError("pass seat or near, not both")
@@ -364,7 +372,8 @@ async def daz_sit_on(
         from dazpy import seat as dz_seat  # pylint: disable=import-outside-toplevel
         result = dz_seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
                              turn=turn, seat=seat, near=near_point,
-                             max_gap=max_gap, max_penetration=max_penetration)
+                             max_gap=max_gap, max_penetration=max_penetration,
+                             include_clothing=include_clothing)
         return {"success": True, "passed": result.passed, **result.to_dict()}
 
     return await run_tool(_run)

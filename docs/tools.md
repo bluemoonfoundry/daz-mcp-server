@@ -1791,6 +1791,7 @@ Returns:
 | `near` | list[float] \| null | `None` |  |
 | `max_gap` | float | `2.0` |  |
 | `max_penetration` | float | `1.0` |  |
+| `include_clothing` | bool | `False` |  |
 
 ```text
 Seat a figure already in a sitting pose on a chair, sofa or bed prop.
@@ -1810,10 +1811,17 @@ Args:
     near: [x, z] world cm: sit in the seat nearest this point. Not with seat.
     max_gap: Fit limit (cm) between buttocks and seat (default 2).
     max_penetration: Fit limit (cm) for sinking into the seat (default 1).
+    include_clothing: Also check the visible clothing, shoes and hair the
+        figure wears for sinking into the seat or the arm rests/backrest
+        (default False; fitted clothes stay within the limit, a thick
+        coat, skirt or gown may not). Slower on heavy outfits; long hair
+        through a backrest counts as an obstacle.
 
 Returns: success, passed (fit within limits), seat_point [x,y,z],
 yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
-penetration, ...}, surface, plans (facings tried, best first), interaction.
+penetration, ..., clothing_checked, penetrating_node and obstacle_node
+(the worst figure or item)}, surface, plans (facings tried, best first),
+interaction.
 ```
 
 ## camera

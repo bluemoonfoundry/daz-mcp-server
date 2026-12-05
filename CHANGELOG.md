@@ -48,6 +48,11 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   nearest the middle, so a two-seat sofa seats on a cushion, not its seam.
   The result reports `seat {index, count}`, and penetration is measured down
   to the seat's own thickness (a mattress side, not a fixed 12 cm).
+  `include_clothing=True` also checks the visible clothing, shoes and hair
+  the figure wears against the seat and the arm rests/backrest, so a thick
+  coat, skirt or gown sinking into the cushion fails the fit;
+  `fit_check.penetrating_node` / `obstacle_node` name the worst item.
+  (daz-mcp-server-dhu.30)
   (daz-mcp-server-dhu.24)
 
 - `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
