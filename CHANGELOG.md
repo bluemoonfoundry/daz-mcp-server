@@ -49,8 +49,9 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   list (scripting domain, expert profile). Rules fire only after the user
   ticks "Auto-dismiss known dialogs using rules" in the DazScriptServer pane;
   results say whether that's on. Dialogs that can lose work are refused. If a
-  remembered rule can't be saved, the click still stands and `rule.reason`
-  says why. Needs DazScriptServer and dazpy with `/dialog/rules`.
+  remembered rule can't be saved, the click still stands, `rule.reason`
+  says why and `rule.enabled` still reports the switch when it can be read.
+  Title and button are trimmed before a rule is saved. Needs DazScriptServer and dazpy with `/dialog/rules`.
   (daz-mcp-server-dhu.2)
 - `daz_render(canvases=["depth", "normal", ...], depth_png=8|16)`: extra Iray
   passes written as EXR to `<name>_canvases/` next to the image, and the depth

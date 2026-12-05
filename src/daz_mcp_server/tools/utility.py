@@ -146,9 +146,9 @@ async def daz_respond_to_dialog(button: str, title: str | None = None,
     Only answer when the right choice is clear from the task; buttons such as
     "Don't Save" or "Replace" can lose work, so ask the user otherwise. On
     refusal nothing is clicked. Returns ``clicked``, ``title`` and
-    ``class_name`` (plus ``rule`` with ``remember``: ``saved`` and ``enabled``,
-    or ``saved: false`` and a ``reason``); another dialog may open next, so
-    check daz_get_dialog.
+    ``class_name`` (plus ``rule`` with ``remember``: ``saved`` and
+    ``enabled``, or ``saved: false``, a ``reason`` and, when readable,
+    ``enabled``); another dialog may open next, so check daz_get_dialog.
     """
     if remember and not (title or "").strip():
         raise ToolError("remember=True needs the dialog's title; nothing was clicked.")
@@ -167,12 +167,17 @@ async def daz_respond_to_dialog(button: str, title: str | None = None,
     if not remember:
         return result
     try:
-        saved = await client.add_dialog_rule(title, button)
-        rule = {"saved": True, "enabled": bool(saved.get("enabled"))}
+        saved = await client.add_dialog_rule(title.strip(), button.strip())
+        return {**result, "rule": {"saved": True, "enabled": bool(saved.get("enabled"))}}
     except daz_exc.ServerResponseError as exc:  # protected, limit, or any other refusal
         rule = {"saved": False, "reason": exc.detail or str(exc)}
     except daz_exc.DazError as exc:  # the click stands; report why the rule didn't save
         rule = {"saved": False, "reason": str(exc)}
+    # Still say whether existing rules fire, so the model can tell the user.
+    try:
+        rule["enabled"] = bool((await client.dialog_rules()).get("enabled"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass  # best effort: leave enabled out rather than guess
     return {**result, "rule": rule}
 
 
@@ -206,9 +211,9 @@ async def daz_dialog_rules(action: Literal["list", "add", "remove"] = "list",
     client = _rules_client()
     try:
         if action == "add":
-            return await client.add_dialog_rule(title, button)
+            return await client.add_dialog_rule(title.strip(), button.strip())
         if action == "remove":
-            return await client.remove_dialog_rule(title)
+            return await client.remove_dialog_rule(title.strip())
         return await client.dialog_rules()
     except daz_exc.ServerResponseError as exc:
         if exc.error_code in _RULE_REFUSALS:

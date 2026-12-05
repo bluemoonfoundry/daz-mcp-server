@@ -6249,9 +6249,9 @@ Args:
 Only answer when the right choice is clear from the task; buttons such as
 "Don't Save" or "Replace" can lose work, so ask the user otherwise. On
 refusal nothing is clicked. Returns ``clicked``, ``title`` and
-``class_name`` (plus ``rule`` with ``remember``: ``saved`` and ``enabled``,
-or ``saved: false`` and a ``reason``); another dialog may open next, so
-check daz_get_dialog.
+``class_name`` (plus ``rule`` with ``remember``: ``saved`` and
+``enabled``, or ``saved: false``, a ``reason`` and, when readable,
+``enabled``); another dialog may open next, so check daz_get_dialog.
 ```
 
 ### `daz_script_help`

@@ -103,6 +103,45 @@ def test_remember_protected_keeps_click():
     assert 'title contains "save"' in result["rule"]["reason"]
 
 
+def test_remember_failed_save_still_reports_enabled():
+    """dhu.28: a refused rule still says whether rules fire, read from the rule list."""
+    add = AsyncMock(side_effect=_refusal("DIALOG_RULE_LIMIT", "at most 50 dialog rules"))
+    rules = AsyncMock(return_value={"success": True, "enabled": True, "rules": []})
+    client = _client(respond_to_dialog=AsyncMock(return_value=CLICKED), add_dialog_rule=add,
+                     dialog_rules=rules)
+    result = _run(utility.daz_respond_to_dialog, client, "No", title="Joint Limits", remember=True)
+    assert result["rule"] == {"saved": False, "reason": "at most 50 dialog rules", "enabled": True}
+
+
+def test_remember_failed_save_omits_enabled_when_unreadable():
+    add = AsyncMock(side_effect=_refusal("DIALOG_RULE_LIMIT", "at most 50 dialog rules"))
+    rules = AsyncMock(side_effect=daz_exc.DazError("connection lost"))
+    client = _client(respond_to_dialog=AsyncMock(return_value=CLICKED), add_dialog_rule=add,
+                     dialog_rules=rules)
+    result = _run(utility.daz_respond_to_dialog, client, "No", title="Joint Limits", remember=True)
+    assert result["rule"] == {"saved": False, "reason": "at most 50 dialog rules"}
+
+
+def test_remember_trims_rule_fields():
+    """dhu.28: the rule gets the trimmed title; the click keeps what was passed."""
+    add = AsyncMock(return_value={"success": True, "enabled": False})
+    respond = AsyncMock(return_value=CLICKED)
+    client = _client(respond_to_dialog=respond, add_dialog_rule=add)
+    _run(utility.daz_respond_to_dialog, client, " No ", title="  Joint Limits ", remember=True)
+    respond.assert_awaited_once_with(" No ", title="  Joint Limits ")
+    add.assert_awaited_once_with("Joint Limits", "No")
+
+
+def test_dialog_rules_trims_fields():
+    add = AsyncMock(return_value={"success": True, "enabled": False})
+    remove = AsyncMock(return_value={"success": True, "removed": True})
+    client = _client(add_dialog_rule=add, remove_dialog_rule=remove)
+    _run(utility.daz_dialog_rules, client, "add", title=" Joint Limits ", button=" No ")
+    _run(utility.daz_dialog_rules, client, "remove", title=" Joint Limits ")
+    add.assert_awaited_once_with("Joint Limits", "No")
+    remove.assert_awaited_once_with("Joint Limits")
+
+
 def test_remember_not_saved_when_click_refused():
     add = AsyncMock()
     client = _client(respond_to_dialog=AsyncMock(side_effect=_refusal("NO_MODAL_DIALOG", "")),
