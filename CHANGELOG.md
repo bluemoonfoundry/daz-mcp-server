@@ -97,6 +97,12 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Changed
 
+- `width`/`height` on the render tools now set the size even when the render
+  camera has "Use Local Dimensions" on; Studio used to render at the camera's
+  own Pixel Size (694x800 asked, 1042x1231 written). Fixed in the plugin's
+  `/render` (daz-script-server, same release as dazpy's `cull_offscreen`), so
+  older plugins still show the old behaviour. `cull_offscreen` and the
+  pre-render framing check also read such a camera's own aspect. (dhu.35)
 - A timeout or "Studio is busy" answer now checks `GET /dialog` at once: if
   a dialog is open (often one the call itself opened, such as Character Load
   Options), the error names it with its buttons and points to

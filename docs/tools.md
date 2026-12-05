@@ -2654,7 +2654,8 @@ Args:
     output_path: Absolute path for the image (e.g. "C:/renders/scene.png").
         Required unless daz_set_render_output set one; otherwise Studio
         opens a filename dialog.
-    width: Width in pixels; pair with height.
+    width: Width in pixels; pair with height. Also overrides a camera's
+        own (local) dimensions for this render.
     height: Height in pixels; pair with width.
     camera: Camera label to render from (default: active render camera).
     engine: "iray", "3delight" or "filament".
