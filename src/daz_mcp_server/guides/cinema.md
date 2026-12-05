@@ -30,6 +30,7 @@ through a scene recipe (daz://guide/recipe).
 - `daz_render_animation`: Batch render frame sequences; `video="mp4"|"gif"` (with `fps`) also packages them with ffmpeg.
 - `daz_encode_frames`: Package frames as .mp4/.gif after a `wait=False` animation render. ffmpeg runs where the frames are readable, else the frames are fetched via the job's artifacts (pass `request_id`). Needs ffmpeg on PATH or `DAZ_MCP_FFMPEG`.
 - `daz_batch_render_cameras`: Multi-angle product/portrait renders.
+- `cull_offscreen=True` on `daz_render` / `daz_render_with_camera` / `daz_batch_render_cameras`: hide meshes outside the camera's view (plus `cull_margin`, default 0.2) for that render only, to cut Iray memory in prop-heavy scenes. Lights and emissive meshes stay; an off-frame mesh's shadow and its reflection in chrome or glass go too, so leave culling off when those matter.
 - `daz_setup_shot_coverage`: Single-subject coverage presets (`standard`, `interview`, `dramatic`, `action`).
 - `daz_cover_conversation`: Two-person dialogue — cut one OTS/single shot per `beats` entry (`{speaker, start, end, line}`, optional opening master via `establish_frames`) and get the `cutList`, or omit `beats` for master/two-shot/OTS/singles coverage. Every camera stays on one side of the line; `continuity` reports axis crossings and jump cuts.
 - `daz_create_shot_sequence`: Establishing → medium → close-up, shot/reverse-shot (180-degree rule kept, `side` picks the side), orbit, push-in.

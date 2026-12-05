@@ -2349,6 +2349,8 @@ Renders (sync or wait=False), batches, animation export, request management.
 | `iray_samples` | int \| null | `None` |  |
 | `wait` | bool | `True` |  |
 | `idempotency_key` | str \| null | `None` |  |
+| `cull_offscreen` | bool | `False` |  |
+| `cull_margin` | float | `0.2` |  |
 
 ```text
 Render the scene from several cameras, one image each.
@@ -2368,6 +2370,8 @@ Args:
     iray_samples: Iray max samples, for every render.
     wait: Wait for the renders (default) or queue them and return.
     idempotency_key: Optional retry key, used with ``wait=False``.
+    cull_offscreen: See daz_render; culls per camera.
+    cull_margin: See daz_render.
 
 Returns:
     wait=True: ``{success, rendered: [{camera, outputPath}], total}``.
@@ -2632,6 +2636,8 @@ Args:
 | `idempotency_key` | str \| null | `None` |  |
 | `canvases` | list[str] \| null | `None` |  |
 | `depth_png` | int \| null | `None` |  |
+| `cull_offscreen` | bool | `False` |  |
+| `cull_margin` | float | `0.2` |  |
 
 ```text
 Render the scene to an image file.
@@ -2663,11 +2669,16 @@ Args:
     depth_png: 8 or 16: also write the depth canvas as a grayscale PNG
         (near = white, background black) next to its EXR, or in a temp
         folder here if Studio is remote.
+    cull_offscreen: Hide meshes wholly outside the camera's view for this
+        render only (less Iray memory); needs wait=True. Lights and
+        emissive meshes stay; hidden ones leave shadows and reflections.
+    cull_margin: Keep meshes this far past the frame edge, as a fraction
+        of the half-frame (0-2, default 0.2).
 
 Returns:
     wait=True: ``{success, outputPath, request_id, result}``, plus
     ``canvases`` (pass -> EXR path) and ``depthPng`` ({path, near_cm,
-    far_cm}) when asked.
+    far_cm}) when asked, and ``culled`` with cull_offscreen.
     wait=False: ``{request_id, status, submitted_at}``.
 ```
 
@@ -2798,6 +2809,8 @@ Returns:
 | `iray_samples` | int \| null | `None` |  |
 | `wait` | bool | `True` |  |
 | `idempotency_key` | str \| null | `None` |  |
+| `cull_offscreen` | bool | `False` |  |
+| `cull_margin` | float | `0.2` |  |
 
 ```text
 Render from a specific camera; the viewport camera is left unchanged.
@@ -2814,6 +2827,8 @@ Args:
     iray_samples: Iray max samples.
     wait: Wait for the render (default) or return its request id at once.
     idempotency_key: Optional retry key (see daz_render).
+    cull_offscreen: See daz_render.
+    cull_margin: See daz_render.
 
 Returns:
     wait=True: ``{success, camera, renderedFromCamera, outputPath,

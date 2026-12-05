@@ -167,12 +167,67 @@ async def _submit_animation(output_dir: str, start_frame: int | None, end_frame:
     return {**sub, "pattern": pattern, "frames": {"start": start_frame, "end": end_frame}}
 
 
-async def _render_and_wait(params: dict[str, Any],
-                           idempotency_key: str | None = None) -> dict[str, Any]:
+# Frustum culls (daz_render cull_offscreen) whose render was still running when
+# the wait ran out: request id -> cull token. The nodes come back when a later
+# call sees the request end (daz_wait_for_request, daz_get_request_result), or
+# at the next culled render, which first restores every cull not listed here.
+_PENDING_CULLS: dict[str, str] = {}
+# Most hidden labels a render result lists; hiddenCount has the full number.
+_CULL_LABELS_SHOWN = 50
+_CULL_MARGIN_MAX = 2.0
+
+
+def _check_cull_margin(cull_offscreen: bool, cull_margin: float) -> float | None:
+    """The margin to cull with, or None when culling is off."""
+    if not cull_offscreen:
+        return None
+    if not 0.0 <= cull_margin <= _CULL_MARGIN_MAX:
+        raise ToolError(f"cull_margin must be 0-{_CULL_MARGIN_MAX:g}; got {cull_margin}")
+    return cull_margin
+
+
+async def _cull(params: dict[str, Any], margin: float) -> Any:
+    """Hide the nodes outside the render camera's view; returns the dazpy CullResult."""
+    size = ((params["width"], params["height"])
+            if params.get("width") and params.get("height") else None)
+
+    def _run() -> Any:
+        scene = get_scene()
+        scene.restore_culled(keep_tokens=list(_PENDING_CULLS.values()))  # leftovers
+        return scene.cull_offscreen(params.get("camera"), margin=margin, resolution=size)
+
+    return await run_tool(_run)
+
+
+async def _restore_cull(token: str) -> None:
+    await run_tool(lambda: get_scene().restore_culled(token))
+
+
+async def _restore_pending_cull(request_id: str) -> None:
+    """Restore the nodes culled for *request_id*, if its render outlived its wait."""
+    token = _PENDING_CULLS.pop(request_id, None)
+    if token:
+        await _restore_cull(token)
+
+
+def _cull_summary(cull: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"camera": cull.camera, "hiddenCount": len(cull.hidden),
+                           "hidden": list(cull.hidden[:_CULL_LABELS_SHOWN]),
+                           "considered": cull.considered, "margin": cull.margin}
+    if len(cull.hidden) > _CULL_LABELS_SHOWN:
+        out["hiddenTruncated"] = True
+    return out
+
+
+async def _render_and_wait(params: dict[str, Any], idempotency_key: str | None = None,
+                           cull_margin: float | None = None) -> dict[str, Any]:
     """Submit a render through dazpy and wait for it; returns request_id and result.
 
     With a camera, the viewport is switched back to its previous camera
-    afterwards (the /render endpoint leaves it on the render camera).
+    afterwards (the /render endpoint leaves it on the render camera). With
+    *cull_margin*, nodes outside the camera's view (widened by that margin)
+    are hidden for the render and shown again after it, also when it fails or
+    is cancelled; ``culled`` in the result says which.
     """
     previous = None
     if params.get("camera"):
@@ -187,17 +242,34 @@ async def _render_and_wait(params: dict[str, Any],
         if params["camera"] not in known:
             raise ToolError(f"Camera not found in scene: {params['camera']!r}. "
                             f"Scene cameras: {', '.join(sorted(known)) or 'none'}")
-    still_running = False
+    cull = await _cull(params, cull_margin) if cull_margin is not None else None
+    still_running: StillRunningError | None = None
+    restore_error: ToolError | None = None
     try:
         sub = await _execute_render(params, idempotency_key)
         result = await daz_wait_for_request(sub["request_id"], poll_interval_seconds=2.0)
-    except StillRunningError:
-        still_running = True  # the scene stays locked until the render ends
+    except StillRunningError as exc:
+        still_running = exc  # the scene stays locked until the render ends
         raise
     finally:
-        if previous and previous != params.get("camera") and not still_running:
+        if cull is not None and cull.hidden:
+            if still_running is not None:
+                _PENDING_CULLS[still_running.request_id] = cull.token
+            else:
+                try:
+                    await _restore_cull(cull.token)
+                except ToolError as exc:
+                    restore_error = exc
+        if previous and previous != params.get("camera") and still_running is None:
             await run_tool(lambda: get_scene().set_viewport_camera(previous))
-    return {"request_id": sub["request_id"], "result": result}
+    out: dict[str, Any] = {"request_id": sub["request_id"], "result": result}
+    if cull is not None:
+        out["culled"] = _cull_summary(cull)
+        if restore_error is not None:
+            out["cullWarning"] = (f"The render finished but the culled nodes were not shown "
+                                  f"again ({restore_error}); the next culled render restores "
+                                  "them, or show them with daz_batch_visibility.")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +288,8 @@ async def daz_render(
     idempotency_key: str | None = None,
     canvases: list[str] | None = None,
     depth_png: int | None = None,
+    cull_offscreen: bool = False,
+    cull_margin: float = 0.2,
 ) -> dict[str, Any]:
     """Render the scene to an image file.
 
@@ -246,11 +320,16 @@ async def daz_render(
         depth_png: 8 or 16: also write the depth canvas as a grayscale PNG
             (near = white, background black) next to its EXR, or in a temp
             folder here if Studio is remote.
+        cull_offscreen: Hide meshes wholly outside the camera's view for this
+            render only (less Iray memory); needs wait=True. Lights and
+            emissive meshes stay; hidden ones leave shadows and reflections.
+        cull_margin: Keep meshes this far past the frame edge, as a fraction
+            of the half-frame (0-2, default 0.2).
 
     Returns:
         wait=True: ``{success, outputPath, request_id, result}``, plus
         ``canvases`` (pass -> EXR path) and ``depthPng`` ({path, near_cm,
-        far_cm}) when asked.
+        far_cm}) when asked, and ``culled`` with cull_offscreen.
         wait=False: ``{request_id, status, submitted_at}``.
     """
     types = canvas_types(canvases or [])
@@ -261,6 +340,10 @@ async def daz_render(
             types.append("Depth")
     if types and not wait:
         raise ToolError("canvases need wait=True: Render Settings are restored after the render")
+    margin = _check_cull_margin(cull_offscreen, cull_margin)
+    if margin is not None and not wait:
+        raise ToolError("cull_offscreen needs wait=True: the hidden nodes are shown again "
+                        "after the render")
     path = output_path or await run_tool(_stored_output_path)
     params: dict[str, Any] = {"output_path": path}
     for key, value in (("width", width), ("height", height), ("camera", camera),
@@ -270,7 +353,7 @@ async def daz_render(
     if not wait:
         return await _execute_render(params, idempotency_key)
     if not types:
-        done = await _render_and_wait(params, idempotency_key)
+        done = await _render_and_wait(params, idempotency_key, margin)
         return {"success": True, "outputPath": path, **done}
     state = await run_tool(lambda: get_daz_client().execute(
         CANVAS_SETUP, {"types": types}).value)
@@ -280,7 +363,7 @@ async def daz_render(
     if state.get("error"):
         raise setup_error(state)
     try:
-        done = await _render_and_wait(params, idempotency_key)
+        done = await _render_and_wait(params, idempotency_key, margin)
     finally:
         restored = await run_tool(lambda: get_daz_client().execute(
             CANVAS_RESTORE, {"state": state}).value)
@@ -305,6 +388,8 @@ async def daz_render_with_camera(
     iray_samples: int | None = None,
     wait: bool = True,
     idempotency_key: str | None = None,
+    cull_offscreen: bool = False,
+    cull_margin: float = 0.2,
 ) -> dict[str, Any]:
     """Render from a specific camera; the viewport camera is left unchanged.
 
@@ -320,13 +405,16 @@ async def daz_render_with_camera(
         iray_samples: Iray max samples.
         wait: Wait for the render (default) or return its request id at once.
         idempotency_key: Optional retry key (see daz_render).
+        cull_offscreen: See daz_render.
+        cull_margin: See daz_render.
 
     Returns:
         wait=True: ``{success, camera, renderedFromCamera, outputPath,
         request_id, result}``. wait=False: ``{request_id, status, submitted_at}``.
     """
     out = await daz_render(output_path, width, height, camera_label, engine, iray_samples,
-                           wait, idempotency_key)
+                           wait, idempotency_key, cull_offscreen=cull_offscreen,
+                           cull_margin=cull_margin)
     if not wait:
         return out
     return {"success": True, "camera": camera_label, "renderedFromCamera": camera_label, **out}
@@ -399,6 +487,8 @@ async def daz_batch_render_cameras(
     iray_samples: int | None = None,
     wait: bool = True,
     idempotency_key: str | None = None,
+    cull_offscreen: bool = False,
+    cull_margin: float = 0.2,
 ) -> dict[str, Any]:
     """Render the scene from several cameras, one image each.
 
@@ -417,6 +507,8 @@ async def daz_batch_render_cameras(
         iray_samples: Iray max samples, for every render.
         wait: Wait for the renders (default) or queue them and return.
         idempotency_key: Optional retry key, used with ``wait=False``.
+        cull_offscreen: See daz_render; culls per camera.
+        cull_margin: See daz_render.
 
     Returns:
         wait=True: ``{success, rendered: [{camera, outputPath}], total}``.
@@ -431,6 +523,10 @@ async def daz_batch_render_cameras(
         base["engine"] = engine
     if iray_samples is not None:
         base["iray_samples"] = iray_samples
+    margin = _check_cull_margin(cull_offscreen, cull_margin)
+    if margin is not None and not wait:
+        raise ToolError("cull_offscreen needs wait=True: each camera's render hides "
+                        "different nodes")
     if not wait:
         body: dict[str, Any] = {
             "variants": [{"output_path": _path(cam), "camera": cam} for cam in cameras]}
@@ -448,8 +544,13 @@ async def daz_batch_render_cameras(
     for cam in cameras:
         if cam not in known:
             continue  # unknown cameras are skipped, as before
-        await _render_and_wait({"output_path": _path(cam), "camera": cam, **base})
-        rendered.append({"camera": cam, "renderedFromCamera": cam, "outputPath": _path(cam)})
+        done = await _render_and_wait({"output_path": _path(cam), "camera": cam, **base},
+                                      None, margin)
+        entry = {"camera": cam, "renderedFromCamera": cam, "outputPath": _path(cam)}
+        for key in ("culled", "cullWarning"):
+            if key in done:
+                entry[key] = done[key]
+        rendered.append(entry)
     return {"success": True, "rendered": rendered, "total": len(cameras)}
 
 
@@ -814,6 +915,8 @@ async def daz_get_request_result(
         status = data.get("status", "unknown")
         if status == "not_found":
             raise ToolError(f"Request not found: {request_id}")
+        if status in _TERMINAL:
+            await _restore_pending_cull(request_id)
         if status == "failed":
             raise ToolError(f"Async request failed: {data.get('error', 'unknown error')}")
         if status in _TERMINAL:
@@ -985,6 +1088,8 @@ async def daz_wait_for_request(
 
         if state in _COMPLETED:
             return await daz_get_request_result(request_id, wait=False)
+        if state in ("failed", "cancelled"):
+            await _restore_pending_cull(request_id)
         if state == "failed":
             raise ToolError(f"Async request failed: {status.get('error', 'unknown error')}")
         if state == "cancelled":

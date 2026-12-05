@@ -141,7 +141,7 @@ def fake(monkeypatch, tmp_path):
     client = _FakeClient({"enabled": False, "added": ["Depth", "Beauty"], "active": 0})
     renders = []
 
-    async def fake_render(params, key=None):
+    async def fake_render(params, key=None, cull=None):
         renders.append(params)
         if params.get("fail"):
             raise ToolError("render failed")
@@ -177,7 +177,7 @@ async def test_depth_png_adds_the_depth_canvas_and_converts(fake):
 
 
 async def test_settings_are_restored_when_the_render_fails(fake, monkeypatch):
-    async def boom(params, key=None):
+    async def boom(params, key=None, cull=None):
         raise ToolError("render failed")
     monkeypatch.setattr(render, "_render_and_wait", boom)
     with pytest.raises(ToolError, match="render failed"):
@@ -186,7 +186,7 @@ async def test_settings_are_restored_when_the_render_fails(fake, monkeypatch):
 
 
 async def test_depth_png_reports_a_missing_exr(fake, monkeypatch):
-    async def no_files(params, key=None):
+    async def no_files(params, key=None, cull=None):
         return {"request_id": "rnd-2", "result": {}}
     monkeypatch.setattr(render, "_render_and_wait", no_files)
     fake.client.artifacts = []  # an older plugin lists no canvases
@@ -200,7 +200,7 @@ async def test_depth_png_downloads_the_exr_when_studio_is_remote(fake, monkeypat
     remote.mkdir()
     write_exr(remote / "shot-Depth-Depth.exr", 2, 1, [40.0, 80.0])
 
-    async def remote_render(params, key=None):
+    async def remote_render(params, key=None, cull=None):
         return {"request_id": "rnd-3", "result": {}}
     monkeypatch.setattr(render, "_render_and_wait", remote_render)
     fake.client.artifacts = [

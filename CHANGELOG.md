@@ -11,6 +11,20 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `cull_offscreen` / `cull_margin` on `daz_render`, `daz_render_with_camera`
+  and `daz_batch_render_cameras` (wait=True): hide, for the render only, every
+  mesh whose bounding box lies entirely outside the camera's view widened by
+  the margin (default 20% of the half-frame), so Iray loads less of a
+  prop-heavy scene, and show it again afterwards, also when the render fails
+  or is cancelled. A render still running when the wait ends is restored once
+  daz_get_request_result / daz_observe_job sees it finish, or at the next
+  culled render. Lights, emissive meshes (Iray Emission or legacy Ambient
+  Color), instance targets and groups, and anything partly behind the camera
+  are kept; frustum only, so an off-frame mesh's shadow, bounce light and
+  reflections go with it. Live, park scene (173 meshes): 41 hidden, Iray
+  geometry 67 M -> 62 M triangles, peak VRAM about 0.5 GB lower, frame edges
+  unchanged. `culled` in the result lists what was hidden. Needs dazpy's
+  `DazScene.cull_offscreen` / `restore_culled`. (dhu.16)
 - `daz_populate_crowd`, `daz_orient_crowd` and `daz_remove_crowd` (expert,
   cinematic): fill a ground node with a background crowd in one call. Points
   are scattered clear of `keep_out` nodes and split by the camera's focus
