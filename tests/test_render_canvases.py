@@ -267,7 +267,7 @@ async def test_dead_entries_found_on_restore_are_reported(fake):
 def test_canvas_scripts_pin_what_they_touch():
     from daz_mcp_server._render_canvases import CANVAS_RESTORE, CANVAS_SETUP
     for script in (CANVAS_SETUP, CANVAS_RESTORE):
-        assert "globalThis.__dazMcpCanvasPins" in script
+        assert "globalThis.__dazCanvasPins" in script
         assert "pin(h.getCanvasDefinition(k))" in script
         # findCanvasDefinition(name, false) walks the list and crashed Studio on a
         # dead entry; lookups go through walk() instead.
