@@ -37,7 +37,8 @@ def calls(monkeypatch):
 async def test_seats_the_figure_and_reports_the_fit(calls):
     out = await figure.daz_sit_on("Alice", "Chair")
     assert calls == [("SCENE", "Alice", "Chair",
-                      {"footprint": None, "turn": True, "max_gap": seat.MAX_PELVIS_GAP_CM,
+                      {"footprint": None, "turn": True, "seat": None, "near": None,
+                       "max_gap": seat.MAX_PELVIS_GAP_CM,
                        "max_penetration": seat.MAX_PENETRATION_CM})]
     assert out["success"] is True
     assert out["passed"] is True
@@ -46,15 +47,31 @@ async def test_seats_the_figure_and_reports_the_fit(calls):
     assert out["fit_check"]["pelvis_gap"] == 0.4
     assert out["surface"]["height"] == 45.0
     assert len(out["plans"]) == 1
+    assert out["seat"] == {"index": 0, "count": 1}
 
 
 async def test_passes_footprint_turn_and_limits(calls):
     out = await figure.daz_sit_on("Alice", "Sofa", footprint=[-50, -40, 0, 40], turn=False,
                                   max_gap=1.0, max_penetration=0.5)
     assert calls[0][3] == {"footprint": (-50.0, -40.0, 0.0, 40.0), "turn": False,
-                           "max_gap": 1.0, "max_penetration": 0.5}
+                           "seat": None, "near": None, "max_gap": 1.0, "max_penetration": 0.5}
     assert out["success"] is True  # it was seated ...
     assert out["passed"] is False  # ... but outside the fit limits
+
+
+async def test_passes_seat_and_near(calls):
+    await figure.daz_sit_on("Alice", "Sofa", seat=-1)
+    await figure.daz_sit_on("Alice", "Sofa", near=[-70, 12])
+    assert calls[0][3]["seat"] == -1 and calls[0][3]["near"] is None
+    assert calls[1][3]["near"] == (-70.0, 12.0) and calls[1][3]["seat"] is None
+
+
+async def test_bad_seat_or_near_is_refused_before_touching_studio(calls):
+    with pytest.raises(ToolError, match="near"):
+        await figure.daz_sit_on("Alice", "Sofa", near=[1, 2, 3])
+    with pytest.raises(ToolError, match="seat or near"):
+        await figure.daz_sit_on("Alice", "Sofa", seat=0, near=[1, 2])
+    assert not calls
 
 
 async def test_bad_footprint_is_refused_before_touching_studio(calls):

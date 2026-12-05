@@ -316,6 +316,8 @@ async def daz_sit_on(
     prop_label: str,
     footprint: list[float] | None = None,
     turn: bool = True,
+    seat: int | None = None,
+    near: list[float] | None = None,
     max_gap: float = 2.0,
     max_penetration: float = 1.0,
 ) -> dict[str, Any]:
@@ -324,20 +326,28 @@ async def daz_sit_on(
     Finds the seat from the prop's geometry (a chair's backrest is not the
     seat), turns the figure away from the backrest, puts its pelvis on the
     surface and measures the fit. Moves and turns only: load a sitting pose
-    first. Sofas and benches seat at the middle unless footprint picks a spot.
+    first. Sofas, benches and bed sides split into seats at cushion seams (or
+    every 55 cm); default is the seat nearest the middle.
 
     Args:
         character_label: Label of the figure.
         prop_label: Label or name of the chair, sofa, bed or other support.
         footprint: Optional [min_x, min_z, max_x, max_z] (world cm) to search.
         turn: False keeps the figure's facing (default True).
+        seat: Seat index from the seated figure's left (0); -1 is its rightmost.
+        near: [x, z] world cm: sit in the seat nearest this point. Not with seat.
         max_gap: Fit limit (cm) between buttocks and seat (default 2).
         max_penetration: Fit limit (cm) for sinking into the seat (default 1).
 
     Returns: success, passed (fit within limits), seat_point [x,y,z],
-    yaw_degrees, against_back, fit_check {pelvis_gap, penetration, ...},
-    surface, plans (facings tried, best first), interaction.
+    yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
+    penetration, ...}, surface, plans (facings tried, best first), interaction.
     """
+    if seat is not None and near is not None:
+        raise ToolError("pass seat or near, not both")
+    if near is not None and len(near) != 2:
+        raise ToolError(f"near must be [x, z]; got {len(near)} numbers")
+    near_point = (float(near[0]), float(near[1])) if near is not None else None
     if footprint is not None:
         if len(footprint) != 4:
             raise ToolError("footprint must be [min_x, min_z, max_x, max_z]; "
@@ -351,9 +361,10 @@ async def daz_sit_on(
         bounds = None
 
     def _run() -> dict[str, Any]:
-        from dazpy import seat  # pylint: disable=import-outside-toplevel
-        result = seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
-                             turn=turn, max_gap=max_gap, max_penetration=max_penetration)
+        from dazpy import seat as dz_seat  # pylint: disable=import-outside-toplevel
+        result = dz_seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
+                             turn=turn, seat=seat, near=near_point,
+                             max_gap=max_gap, max_penetration=max_penetration)
         return {"success": True, "passed": result.passed, **result.to_dict()}
 
     return await run_tool(_run)

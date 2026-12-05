@@ -28,6 +28,13 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   figure is turned away from the backrest, placed on the surface and the fit
   measured (`passed`, `fit_check` with pelvis gap and penetration in cm).
   Needs the dazpy `seat` module. (daz-mcp-server-dhu.23)
+  `seat` (index from the seated figure's left, -1 its rightmost) and `near`
+  ([x, z]) pick the seat on a sofa, bench or bed side: the surface splits at
+  cushion seams, or every 55 cm, and by default the figure takes the seat
+  nearest the middle, so a two-seat sofa seats on a cushion, not its seam.
+  The result reports `seat {index, count}`, and penetration is measured down
+  to the seat's own thickness (a mattress side, not a fixed 12 cm).
+  (daz-mcp-server-dhu.24)
 
 - `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
   domain, expert profile): read the Qt modal dialog DAZ Studio is blocked on
