@@ -28,7 +28,8 @@ BUDGETS = {
     # 281,000 before the dhu.11 crowd tools (daz_populate_crowd, daz_orient_crowd,
     # daz_remove_crowd).
     # 284,500 before daz_sit_on (daz-mcp-server-dhu.23).
-    "expert": 285_500,
+    # 285,500 before daz_dialog_rules and remember= on daz_respond_to_dialog (dhu.2).
+    "expert": 288_500,
 }
 
 

@@ -1,4 +1,5 @@
-"""daz_get_dialog / daz_respond_to_dialog and the MODAL_BLOCKED error message (dhu.1)."""
+"""daz_get_dialog / daz_respond_to_dialog / daz_dialog_rules and the MODAL_BLOCKED error message
+(dhu.1, dhu.2)."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +17,8 @@ MODAL = {"active": True, "class_name": "QMessageBox", "title": "Save Changes?",
 
 
 def _client(**methods):
-    client = MagicMock(spec=["dialog", "respond_to_dialog"])
+    client = MagicMock(spec=["dialog", "respond_to_dialog", "dialog_rules",
+                             "add_dialog_rule", "remove_dialog_rule"])
     for name, value in methods.items():
         setattr(client, name, value)
     return client
@@ -68,6 +70,94 @@ def test_respond_refusals_say_nothing_was_clicked(code, needle):
         _run(utility.daz_respond_to_dialog, client, "Ok")
     assert "Nothing was clicked" in str(excinfo.value)
     assert needle in str(excinfo.value)
+
+
+
+# --- remember= and daz_dialog_rules (dhu.2) ----------------------------------
+
+CLICKED = {"success": True, "clicked": "No", "title": "Save Changes?", "class_name": "QMessageBox"}
+
+
+def test_remember_requires_title():
+    respond = AsyncMock(return_value=CLICKED)
+    with pytest.raises(ToolError, match="title"):
+        _run(utility.daz_respond_to_dialog, _client(respond_to_dialog=respond), "No", remember=True)
+    respond.assert_not_awaited()
+
+
+def test_remember_saves_rule():
+    add = AsyncMock(return_value={"success": True, "rule": {}, "replaced": False, "enabled": False})
+    client = _client(respond_to_dialog=AsyncMock(return_value=CLICKED), add_dialog_rule=add)
+    result = _run(utility.daz_respond_to_dialog, client, "No", title="Joint Limits", remember=True)
+    add.assert_awaited_once_with("Joint Limits", "No")
+    assert result["clicked"] == "No"
+    assert result["rule"] == {"saved": True, "enabled": False}
+
+
+def test_remember_protected_keeps_click():
+    add = AsyncMock(side_effect=_refusal("DIALOG_RULE_PROTECTED", 'title contains "save"'))
+    client = _client(respond_to_dialog=AsyncMock(return_value=CLICKED), add_dialog_rule=add)
+    result = _run(utility.daz_respond_to_dialog, client, "No", title="Save Changes?", remember=True)
+    assert result["clicked"] == "No"
+    assert result["rule"]["saved"] is False
+    assert 'title contains "save"' in result["rule"]["reason"]
+
+
+def test_remember_not_saved_when_click_refused():
+    add = AsyncMock()
+    client = _client(respond_to_dialog=AsyncMock(side_effect=_refusal("NO_MODAL_DIALOG", "")),
+                     add_dialog_rule=add)
+    with pytest.raises(ToolError):
+        _run(utility.daz_respond_to_dialog, client, "No", title="Joint Limits", remember=True)
+    add.assert_not_awaited()
+
+
+def test_dialog_rules_list():
+    rules = {"success": True, "enabled": True, "scope": "Studio6", "rules": [],
+             "recent": [], "auto_dismissed": 0}
+    client = _client(dialog_rules=AsyncMock(return_value=rules))
+    assert _run(utility.daz_dialog_rules, client) == rules
+
+
+def test_dialog_rules_add_needs_button():
+    add = AsyncMock()
+    with pytest.raises(ToolError, match="button"):
+        _run(utility.daz_dialog_rules, _client(add_dialog_rule=add), "add", title="Joint Limits")
+    add.assert_not_awaited()
+
+
+def test_dialog_rules_add_calls_client():
+    add = AsyncMock(return_value={"success": True, "enabled": False})
+    result = _run(utility.daz_dialog_rules, _client(add_dialog_rule=add), "add",
+                  title="Joint Limits", button="No")
+    add.assert_awaited_once_with("Joint Limits", "No")
+    assert result["enabled"] is False
+
+
+def test_dialog_rules_remove_calls_client():
+    remove = AsyncMock(return_value={"success": True, "removed": True})
+    result = _run(utility.daz_dialog_rules, _client(remove_dialog_rule=remove), "remove",
+                  title="Joint Limits")
+    remove.assert_awaited_once_with("Joint Limits")
+    assert result["removed"] is True
+
+
+def test_dialog_rules_remove_needs_title():
+    with pytest.raises(ToolError, match="title"):
+        _run(utility.daz_dialog_rules, _client(), "remove")
+
+
+def test_dialog_rules_limit_is_tool_error():
+    add = AsyncMock(side_effect=_refusal("DIALOG_RULE_LIMIT", "at most 50 dialog rules"))
+    with pytest.raises(ToolError, match="Rule not saved"):
+        _run(utility.daz_dialog_rules, _client(add_dialog_rule=add), "add",
+             title="Joint Limits", button="No")
+
+
+def test_dialog_rules_old_dazpy_gives_upgrade_hint():
+    client = MagicMock(spec=["dialog", "respond_to_dialog"])  # dazpy with dhu.1 only
+    with pytest.raises(ToolError, match="dazpy"):
+        _run(utility.daz_dialog_rules, client)
 
 
 def test_old_dazpy_without_dialog_api_gives_upgrade_hint():

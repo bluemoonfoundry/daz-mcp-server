@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
@@ -114,8 +114,21 @@ async def daz_get_dialog() -> dict[str, Any]:
         raise  # unreachable
 
 
+_RULE_REFUSALS = ("DIALOG_RULE_PROTECTED", "DIALOG_RULE_LIMIT")
+
+
+def _rules_client():
+    """The async client, refusing a dazpy that predates dialog rules (dhu.2)."""
+    client = _dialog_client()
+    if not hasattr(client, "add_dialog_rule"):
+        raise ToolError("Dialog rules need a newer dazpy (with AsyncDazClient.add_dialog_rule) "
+                        "and DazScriptServer with /dialog/rules. Upgrade the MCP server.")
+    return client
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
-async def daz_respond_to_dialog(button: str, title: str | None = None) -> dict[str, Any]:
+async def daz_respond_to_dialog(button: str, title: str | None = None,
+                                remember: bool = False) -> dict[str, Any]:
     """Click a button on the modal dialog DAZ Studio is blocked on.
 
     Args:
@@ -123,21 +136,85 @@ async def daz_respond_to_dialog(button: str, title: str | None = None) -> dict[s
             the error that reported the dialog), e.g. ``"No"``.
         title: The dialog's title. Pass it so the click is refused if a
             different dialog has opened since you read it.
+        remember: Also save a rule to click ``button`` whenever a dialog with
+            this exact ``title`` opens again (needs ``title``). Only for a
+            dialog whose answer is always right for this user and can't lose
+            work. Rules do nothing until the user ticks "Auto-dismiss known
+            dialogs using rules" in the DazScriptServer pane: the result's
+            ``rule.enabled`` says whether they fire; if false, tell the user.
 
     Only answer when the right choice is clear from the task; buttons such as
     "Don't Save" or "Replace" can lose work, so ask the user otherwise. On
     refusal nothing is clicked. Returns ``clicked``, ``title`` and
-    ``class_name``; another dialog may open next, so check daz_get_dialog.
+    ``class_name`` (plus ``rule`` with ``remember``: ``saved`` and ``enabled``,
+    or ``saved: false`` and a ``reason``); another dialog may open next, so
+    check daz_get_dialog.
     """
-    client = _dialog_client()
+    if remember and not (title or "").strip():
+        raise ToolError("remember=True needs the dialog's title; nothing was clicked.")
+    client = _rules_client() if remember else _dialog_client()
     try:
-        return await client.respond_to_dialog(button, title=title)
+        result = await client.respond_to_dialog(button, title=title)
     except daz_exc.ServerResponseError as exc:
         hint = _DIALOG_REFUSALS.get(exc.error_code)
         if hint is None:
             handle_dazpy_error(exc)
         detail = f" ({exc.detail})" if exc.detail else ""
         raise ToolError(f"Nothing was clicked. {hint}{detail}") from exc
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
+    if not remember:
+        return result
+    try:
+        saved = await client.add_dialog_rule(title, button)
+        rule = {"saved": True, "enabled": bool(saved.get("enabled"))}
+    except daz_exc.ServerResponseError as exc:  # protected, limit, or any other refusal
+        rule = {"saved": False, "reason": exc.detail or str(exc)}
+    except daz_exc.DazError as exc:  # the click stands; report why the rule didn't save
+        rule = {"saved": False, "reason": str(exc)}
+    return {**result, "rule": rule}
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_dialog_rules(action: Literal["list", "add", "remove"] = "list",
+                           title: str | None = None, button: str | None = None) -> dict[str, Any]:
+    """List, add or remove dialog auto-dismiss rules.
+
+    A rule is an exact dialog title plus one button label: "when a dialog
+    titled Joint Limits opens, click No". Copy both from daz_get_dialog.
+
+    Args:
+        action: ``list`` (default), ``add`` (needs ``title`` and ``button``;
+            replaces an existing rule for that title) or ``remove`` (needs
+            ``title``).
+        title: The dialog's exact title.
+        button: The button to click, an exact label from the dialog's buttons.
+
+    Only add a rule for a dialog whose answer is always right for this user
+    and can't lose work; dialogs about overwriting, missing files or saving
+    are refused. Rules do nothing until the user ticks "Auto-dismiss known
+    dialogs using rules" in the DazScriptServer pane: check ``enabled`` in the
+    result and tell the user if it is false. ``list`` returns ``enabled``,
+    ``scope`` (DS4 and DS6 keep separate lists), ``rules``, ``recent``
+    (last auto-clicks) and ``auto_dismissed``.
+    """
+    if action == "add" and not ((title or "").strip() and (button or "").strip()):
+        raise ToolError("action='add' needs both title and button (copy them from daz_get_dialog).")
+    if action == "remove" and not (title or "").strip():
+        raise ToolError("action='remove' needs the rule's title.")
+    client = _rules_client()
+    try:
+        if action == "add":
+            return await client.add_dialog_rule(title, button)
+        if action == "remove":
+            return await client.remove_dialog_rule(title)
+        return await client.dialog_rules()
+    except daz_exc.ServerResponseError as exc:
+        if exc.error_code in _RULE_REFUSALS:
+            raise ToolError(f"Rule not saved. {exc.detail or exc}") from exc
+        handle_dazpy_error(exc)
+        raise  # unreachable
     except Exception as exc:  # pylint: disable=broad-exception-caught
         handle_dazpy_error(exc)
         raise  # unreachable

@@ -36,6 +36,15 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
   A tool that hits a dialog (HTTP 423) now names its title, message and
   buttons and the next step, instead of only the title.
   (daz-mcp-server-dhu.1)
+- Dialog auto-dismiss rules: `daz_respond_to_dialog(..., remember=True)`
+  saves "when a dialog with this exact title opens, click this button", and
+  `daz_dialog_rules(action="list"|"add"|"remove", title, button)` manages the
+  list (scripting domain, expert profile). Rules fire only after the user
+  ticks "Auto-dismiss known dialogs using rules" in the DazScriptServer pane;
+  results say whether that's on. Dialogs that can lose work are refused. If a
+  remembered rule can't be saved, the click still stands and `rule.reason`
+  says why. Needs DazScriptServer and dazpy with `/dialog/rules`.
+  (daz-mcp-server-dhu.2)
 - `daz_render(canvases=["depth", "normal", ...], depth_png=8|16)`: extra Iray
   passes written as EXR to `<name>_canvases/` next to the image, and the depth
   pass as a normalized grayscale PNG (near = white, background black, with

@@ -71,6 +71,7 @@ Use these for 5-10x speedup when changing 3+ items:
 - `daz_delete_node`: Remove a node from the scene.
 - `daz_undo(steps, redo)`: Step DAZ Studio's undo stack back (or forward) and report the captions it stepped over; `steps=0` only reads the stack. One tool call may leave several undo steps or none, so check `undone` and `next_undo`. For rollback over many changes, use `daz_save_scene_state` / `daz_restore_scene_state`.
 - `daz_get_dialog` / `daz_respond_to_dialog(button, title)`: When tools fail with "waiting on a dialog", Studio is blocked on a modal prompt and answers nothing else. Read its title and buttons, then click one by exact label, passing `title` so a different dialog is never answered. Answer only when the right choice is clear; ask the user before buttons that can lose work ("Don't Save", "Replace"). Native file pickers can't be answered.
+- `daz_respond_to_dialog(..., remember=True)` / `daz_dialog_rules(action, title, button)`: Save "when a dialog titled X opens, click Y" for a prompt that keeps interrupting and always has the same safe answer. Matching is exact. Rules do nothing until the user ticks "Auto-dismiss known dialogs using rules" in the DazScriptServer pane; if `enabled` is false, tell them. Dialogs about overwriting, missing files or saving are refused. DS4 and DS6 keep separate lists.
 
 ## Strand-Based Hair
 - `daz_create_strand_hair(target_node_label)`: Creates a native Strand-Based Hair node
