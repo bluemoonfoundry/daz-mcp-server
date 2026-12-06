@@ -5,9 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.19.0 or later, for the new primitives these tools use
+Requires dazpy 2.20.0 or later, for the new primitives these tools use
 (node references, property search, material, keyframe and pose helpers),
-2.18.0's dForce fix, and 2.19.0's undo stack and material map helpers.
+2.18.0's dForce fix, 2.19.0's undo stack and material map helpers, and
+2.20.0's dialog recovery, crowds, seating and result timings.
 
 ### Added
 
