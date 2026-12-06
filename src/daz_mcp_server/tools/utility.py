@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import dazpy.exceptions as daz_exc
 from fastmcp.exceptions import ToolError
@@ -51,14 +51,19 @@ except (OSError, json.JSONDecodeError):
 async def daz_status() -> dict[str, Any]:
     """Check DAZ Studio connectivity and what this Studio supports.
 
-    Returns server status and version; ``plugin_compatibility`` (host:port,
-    plugin and dazpy versions, upgrade advice); and ``capabilities``: Studio
-    version, enabled ``features``, ``limits``, ``render_engines``,
-    ``companion_plugins``, ``artifact_roots`` and route counts.
+    Returns status, version, ``main_thread_state`` (``modal_blocked``: see
+    daz_get_dialog), ``plugin_compatibility`` (versions, upgrade advice) and
+    ``capabilities``: Studio version, enabled ``features``, ``limits``,
+    ``render_engines``, ``companion_plugins``, ``artifact_roots`` and route counts.
     """
     client = get_async_daz_client()
     try:
-        status = await client.status()
+        # /health has everything /status has, plus main_thread_state and modal.
+        status = await client.health()
+    except daz_exc.ServerResponseError as exc:
+        if exc.status_code != 404:
+            handle_dazpy_error(exc)
+        status = await client.status()  # plugin older than /health
     except daz_exc.DazError as exc:
         handle_dazpy_error(exc)
     out = {**status, "plugin_compatibility": _compat.summary()}
@@ -68,6 +73,156 @@ async def daz_status() -> dict[str, Any]:
         out["capabilities"] = None
         out["capabilities_note"] = f"capabilities unavailable: {exc}"
     return out
+
+
+# ---------------------------------------------------------------------------
+# Tools — modal dialogs
+# ---------------------------------------------------------------------------
+
+_DIALOG_REFUSALS = {
+    "NO_MODAL_DIALOG": ("No dialog is open (or it is a native OS dialog, such as a file "
+                        "picker, which can't be answered from here)."),
+    "DIALOG_CHANGED": "A different dialog is open now. Read it with daz_get_dialog.",
+    "DIALOG_BUTTON_UNAVAILABLE": "The dialog has no single enabled button with that label.",
+}
+
+
+def _dialog_client():
+    """The async client, refusing a dazpy that predates the dialog API."""
+    client = get_async_daz_client()
+    if not hasattr(client, "respond_to_dialog"):
+        raise ToolError("Dialog tools need a newer dazpy (with AsyncDazClient.dialog) and "
+                        "DazScriptServer with GET /dialog. Upgrade the MCP server.")
+    return client
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def daz_get_dialog() -> dict[str, Any]:
+    """Read the modal dialog DAZ Studio is blocked on, if any.
+
+    While a dialog is open, Studio answers nothing else (other tools fail with
+    "waiting on a dialog"). Returns ``{"active": false}`` when none is open,
+    otherwise ``title``, ``message``, ``buttons`` (labels to pass to
+    daz_respond_to_dialog), ``class_name`` and ``duration_ms``. Native OS
+    dialogs such as file pickers are not reported.
+    """
+    client = _dialog_client()
+    try:
+        return await client.dialog()
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
+
+
+_RULE_REFUSALS = ("DIALOG_RULE_PROTECTED", "DIALOG_RULE_LIMIT")
+
+
+def _rules_client():
+    """The async client, refusing a dazpy that predates dialog rules (dhu.2)."""
+    client = _dialog_client()
+    if not hasattr(client, "add_dialog_rule"):
+        raise ToolError("Dialog rules need a newer dazpy (with AsyncDazClient.add_dialog_rule) "
+                        "and DazScriptServer with /dialog/rules. Upgrade the MCP server.")
+    return client
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def daz_respond_to_dialog(button: str, title: str | None = None,
+                                remember: bool = False) -> dict[str, Any]:
+    """Click a button on the modal dialog DAZ Studio is blocked on.
+
+    Args:
+        button: Exact label from the dialog's ``buttons`` (daz_get_dialog, or
+            the error that reported the dialog), e.g. ``"No"``.
+        title: The dialog's title. Pass it so the click is refused if a
+            different dialog has opened since you read it.
+        remember: Also save a rule to click ``button`` whenever a dialog with
+            this exact ``title`` opens again (needs ``title``). Only for a
+            dialog whose answer is always right for this user and can't lose
+            work. Rules do nothing until the user ticks "Auto-dismiss known
+            dialogs using rules" in the DazScriptServer pane: the result's
+            ``rule.enabled`` says whether they fire; if false, tell the user.
+
+    Only answer when the right choice is clear from the task; buttons such as
+    "Don't Save" or "Replace" can lose work, so ask the user otherwise. On
+    refusal nothing is clicked. Returns ``clicked``, ``title`` and
+    ``class_name`` (plus ``rule`` with ``remember``: ``saved`` and
+    ``enabled``, or ``saved: false``, a ``reason`` and, when readable,
+    ``enabled``); another dialog may open next, so check daz_get_dialog.
+    """
+    if remember and not (title or "").strip():
+        raise ToolError("remember=True needs the dialog's title; nothing was clicked.")
+    client = _rules_client() if remember else _dialog_client()
+    try:
+        result = await client.respond_to_dialog(button, title=title)
+    except daz_exc.ServerResponseError as exc:
+        hint = _DIALOG_REFUSALS.get(exc.error_code)
+        if hint is None:
+            handle_dazpy_error(exc)
+        detail = f" ({exc.detail})" if exc.detail else ""
+        raise ToolError(f"Nothing was clicked. {hint}{detail}") from exc
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
+    if not remember:
+        return result
+    try:
+        saved = await client.add_dialog_rule(title.strip(), button.strip())
+        return {**result, "rule": {"saved": True, "enabled": bool(saved.get("enabled"))}}
+    except daz_exc.ServerResponseError as exc:  # protected, limit, or any other refusal
+        rule = {"saved": False, "reason": exc.detail or str(exc)}
+    except daz_exc.DazError as exc:  # the click stands; report why the rule didn't save
+        rule = {"saved": False, "reason": str(exc)}
+    # Still say whether existing rules fire, so the model can tell the user.
+    try:
+        rule["enabled"] = bool((await client.dialog_rules()).get("enabled"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass  # best effort: leave enabled out rather than guess
+    return {**result, "rule": rule}
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_dialog_rules(action: Literal["list", "add", "remove"] = "list",
+                           title: str | None = None, button: str | None = None) -> dict[str, Any]:
+    """List, add or remove dialog auto-dismiss rules.
+
+    A rule is an exact dialog title plus one button label: "when a dialog
+    titled Joint Limits opens, click No". Copy both from daz_get_dialog.
+
+    Args:
+        action: ``list`` (default), ``add`` (needs ``title`` and ``button``;
+            replaces an existing rule for that title) or ``remove`` (needs
+            ``title``).
+        title: The dialog's exact title.
+        button: The button to click, an exact label from the dialog's buttons.
+
+    Only add a rule for a dialog whose answer is always right for this user
+    and can't lose work; dialogs about overwriting, missing files or saving
+    are refused. Rules do nothing until the user ticks "Auto-dismiss known
+    dialogs using rules" in the DazScriptServer pane: check ``enabled`` in the
+    result and tell the user if it is false. ``list`` returns ``enabled``,
+    ``scope`` (DS4 and DS6 keep separate lists), ``rules``, ``recent``
+    (last auto-clicks) and ``auto_dismissed``.
+    """
+    if action == "add" and not ((title or "").strip() and (button or "").strip()):
+        raise ToolError("action='add' needs both title and button (copy them from daz_get_dialog).")
+    if action == "remove" and not (title or "").strip():
+        raise ToolError("action='remove' needs the rule's title.")
+    client = _rules_client()
+    try:
+        if action == "add":
+            return await client.add_dialog_rule(title.strip(), button.strip())
+        if action == "remove":
+            return await client.remove_dialog_rule(title.strip())
+        return await client.dialog_rules()
+    except daz_exc.ServerResponseError as exc:
+        if exc.error_code in _RULE_REFUSALS:
+            raise ToolError(f"Rule not saved. {exc.detail or exc}") from exc
+        handle_dazpy_error(exc)
+        raise  # unreachable
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        handle_dazpy_error(exc)
+        raise  # unreachable
 
 
 def _capabilities_summary(caps: dict[str, Any]) -> dict[str, Any]:
@@ -699,10 +854,10 @@ async def daz_auto_improve_scene() -> dict[str, Any]:
 
 @mcp.tool(tags={"default"}, annotations=READ_ONLY)
 async def daz_get_performance_stats(reset: bool = False) -> dict[str, Any]:
-    """Where this session's time went: per-tool timings, time inside tools
-    (``tool_busy_s``) versus between calls (``between_calls_s``, the model's
-    share) and a call ``timeline``. Covers calls since server start or the last
-    reset, from the first call's start to the last call's end.
+    """Where this session's time went: per-tool timings, ``response_bytes`` and
+    ``gap_before_ms`` (approximate, see ``notes``), tool time (``tool_busy_s``)
+    versus between calls (``between_calls_s``) and a ``timeline``, since server
+    start or the last reset.
 
     Args:
         reset: Return the stats, then clear them, to time one task on its own.

@@ -156,3 +156,15 @@ async def test_visual_style(scene):
     assert key.props == {"Flux": 4000.0, "Shadow Softness": 0.1}
     assert key.calls[-1] == ("aim", (10.0, 130.0, 0.0))
     assert r["lightingRatios"]["key"] == 4000 and r["environmentMode"] == 3
+
+
+async def test_horror_underlight_puts_the_key_below_the_subject(scene):
+    r = await cinematic_look.daz_apply_visual_style("horror_underlight", "Alice", 1.0)
+    key = scene.nodes["Style_Key"]
+    pos = next(c[1] for c in key.calls if c[0] == "pos")
+    aim = key.calls[-1][1]
+    assert pos[1] == pytest.approx(aim[1] - 110.0)  # 110 cm under the aim point
+    assert r["styleName"] == "horror-underlight"
+    assert r["lightingRatios"]["fill"] == 150  # 3000 * 0.05: almost no fill
+    noir = await cinematic_look.daz_apply_visual_style("noir", "Alice", 1.0)
+    assert noir["styleName"] == "noir"

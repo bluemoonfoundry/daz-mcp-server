@@ -51,6 +51,18 @@ _LIVE_FIXTURE_NAMES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_live_dialog_probe(request, monkeypatch):
+    """Unit tests never reach a real Studio: on a timeout or busy error,
+    handle_dazpy_error asks GET /dialog, so point that probe at a closed port
+    (it then reports no dialog). Live tests keep the real probe."""
+    if request.node.get_closest_marker("integration"):
+        return
+    from daz_mcp_server import _errors
+    monkeypatch.setattr(_errors, "daz_client_options",
+                        lambda: {"host": "127.0.0.1", "port": 9, "token": "t", "timeout": 1})
+
+
 def pytest_collection_modifyitems(items):
     """Auto-mark every test using a live-DAZ fixture as `integration`.
 

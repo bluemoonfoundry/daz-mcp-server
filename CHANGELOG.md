@@ -5,11 +5,129 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.19.0 or later, for the new primitives these tools use
+Requires dazpy 2.20.0 or later, for the new primitives these tools use
 (node references, property search, material, keyframe and pose helpers),
-2.18.0's dForce fix, and 2.19.0's undo stack and material map helpers.
+2.18.0's dForce fix, 2.19.0's undo stack and material map helpers, and
+2.20.0's dialog recovery, crowds, seating and result timings.
+
+### Added
+
+- `queue_wait_ms` and `exec_ms` per tool in `daz_get_performance_stats`
+  (total, average and max, plus each call in the `timeline`): how long a
+  call's DAZ requests waited for Studio's main thread versus how long their
+  scripts ran, so a slow call reads as contention or as a slow script. Taken
+  from every script result, job result and scene call. (dhu.25)
+
+- `drape_dforce` on `daz_sit_on`: after seating, simulate the figure's dForce
+  clothing with an animated lift (lowered from 25 cm above over frames 0-30,
+  other figures' dForce items frozen) so a skirt rests on the cushion instead
+  of going through it, then check it as `include_clothing`. Leaves the
+  timeline on frame 30, which shows the drape; `drape` in the result lists
+  what was simulated. Live: skirt 6.8 cm into a sofa -> 0.22 cm. Needs
+  dazpy's `seat.drape_seated`. (dhu.31)
+- `cull_offscreen` / `cull_margin` on `daz_render`, `daz_render_with_camera`
+  and `daz_batch_render_cameras` (wait=True): hide, for the render only, every
+  mesh whose bounding box lies entirely outside the camera's view widened by
+  the margin (default 20% of the half-frame), so Iray loads less of a
+  prop-heavy scene, and show it again afterwards, also when the render fails
+  or is cancelled. A render still running when the wait ends is restored once
+  daz_get_request_result / daz_observe_job sees it finish, or at the next
+  culled render. Lights, emissive meshes (Iray Emission or legacy Ambient
+  Color), instance targets and groups, and anything partly behind the camera
+  are kept; frustum only, so an off-frame mesh's shadow, bounce light and
+  reflections go with it. Live, park scene (173 meshes): 41 hidden, Iray
+  geometry 67 M -> 62 M triangles, peak VRAM about 0.5 GB lower, frame edges
+  unchanged. `culled` in the result lists what was hidden. Needs dazpy's
+  `DazScene.cull_offscreen` / `restore_culled`. (dhu.16)
+- `daz_populate_crowd`, `daz_orient_crowd` and `daz_remove_crowd` (expert,
+  cinematic): fill a ground node with a background crowd in one call. Points
+  are scattered clear of `keep_out` nodes and split by the camera's focus
+  range: flat billboard cards (instanced, turned to the camera around Y) go
+  only where depth of field blurs them, optional real figures
+  (`sharp_figures`) where it is sharp. Figure `sources` are baked into cards
+  with Iray first. The crowd sits under one group node; `daz_remove_crowd`
+  takes it out (daz_undo can't). Live: 3 figures baked and 30 cards placed
+  in 37 s. Needs the dazpy `crowd`, `impostor` and `crowd_scene` modules.
+  (daz-mcp-server-dhu.11)
+- `daz_sit_on(character_label, prop_label, footprint, turn, max_gap,
+  max_penetration)` (expert, figure): seat a figure that is already in a
+  sitting pose on a chair, sofa or bed. The seat comes from the prop's
+  geometry (not its bounding box, which is the backrest on most chairs); the
+  figure is turned away from the backrest, placed on the surface and the fit
+  measured (`passed`, `fit_check` with pelvis gap and penetration in cm).
+  Needs the dazpy `seat` module. (daz-mcp-server-dhu.23)
+  `seat` (index from the seated figure's left, -1 its rightmost) and `near`
+  ([x, z]) pick the seat on a sofa, bench or bed side: the surface splits at
+  cushion seams, or every 55 cm, and by default the figure takes the seat
+  nearest the middle, so a two-seat sofa seats on a cushion, not its seam.
+  The result reports `seat {index, count}`, and penetration is measured down
+  to the seat's own thickness (a mattress side, not a fixed 12 cm).
+  `include_clothing=True` also checks the visible clothing, shoes and hair
+  the figure wears against the seat and the arm rests/backrest, so a thick
+  coat, skirt or gown sinking into the cushion fails the fit;
+  `fit_check.penetrating_node` / `obstacle_node` name the worst item.
+  (daz-mcp-server-dhu.30)
+  (daz-mcp-server-dhu.24)
+
+- `daz_get_dialog` and `daz_respond_to_dialog(button, title)` (scripting
+  domain, expert profile): read the Qt modal dialog DAZ Studio is blocked on
+  and click one of its buttons, so a session stuck on a prompt can continue.
+  Needs DazScriptServer and dazpy with `GET /dialog` / `POST /dialog/respond`.
+  A tool that hits a dialog (HTTP 423) now names its title, message and
+  buttons and the next step, instead of only the title.
+  (daz-mcp-server-dhu.1)
+- Dialog auto-dismiss rules: `daz_respond_to_dialog(..., remember=True)`
+  saves "when a dialog with this exact title opens, click this button", and
+  `daz_dialog_rules(action="list"|"add"|"remove", title, button)` manages the
+  list (scripting domain, expert profile). Rules fire only after the user
+  ticks "Auto-dismiss known dialogs using rules" in the DazScriptServer pane;
+  results say whether that's on. Dialogs that can lose work are refused. If a
+  remembered rule can't be saved, the click still stands, `rule.reason`
+  says why and `rule.enabled` still reports the switch when it can be read.
+  Title and button are trimmed before a rule is saved. Needs DazScriptServer and dazpy with `/dialog/rules`.
+  (daz-mcp-server-dhu.2)
+- `daz_render(canvases=["depth", "normal", ...], depth_png=8|16)`: extra Iray
+  passes written as EXR to `<name>_canvases/` next to the image, and the depth
+  pass as a normalized grayscale PNG (near = white, background black, with
+  `near_cm` / `far_cm`). Render Settings are restored after the render, even
+  when it fails. A Beauty canvas is made active for the render: without it
+  Studio saves the last canvas touched (e.g. Depth, clipped to 8 bits) as the
+  main image. Needs `wait=True` and Iray. (daz-mcp-server-dhu.17) When
+  DAZ Studio runs on another machine, `depth_png` downloads the Depth EXR
+  through `/artifacts` (a DazScriptServer that lists canvases as artifacts)
+  and writes the PNG to a temp folder on the MCP host; `depthPng.fetchedFrom`
+  names the EXR on Studio's disk. (daz-mcp-server-dhu.22)
+- `daz_encode_frames` (render domain) and `daz_render_animation(video="mp4" |
+  "gif", fps=24)`: package a rendered PNG sequence with ffmpeg (H.264 yuv420p,
+  or a palette GIF). ffmpeg runs where the frames are readable; when DAZ Studio
+  is on another machine, the frames are fetched through the render's artifacts
+  (`request_id`) and encoded here. Needs ffmpeg on PATH or `DAZ_MCP_FFMPEG`.
+  (daz-mcp-server-dhu.15)
+- Lighting presets: moods `noir` and `sepia-flashback`
+  (`daz_set_mood_lighting`) and the visual style `horror-underlight`
+  (`daz_apply_visual_style`, key from below the face). Both tools accept `_`
+  for `-` in names. (daz-mcp-server-dhu.18)
+- `head_weight` (0-1) on `daz_look_at_point` / `daz_look_at_character`: the
+  share of the turn the head, neck and body take, the eyes doing the rest.
+  (daz-mcp-server-dhu.19)
+- `daz_get_performance_stats` reports `response_bytes` and `gap_before_ms`
+  per tool (the gap is approximate: it includes client overhead and human
+  time), and `response_bytes` per timeline entry. (daz-mcp-server-dhu.4)
 
 ### Changed
+
+- `width`/`height` on the render tools now set the size even when the render
+  camera has "Use Local Dimensions" on; Studio used to render at the camera's
+  own Pixel Size (694x800 asked, 1042x1231 written). Fixed in the plugin's
+  `/render` (daz-script-server, same release as dazpy's `cull_offscreen`), so
+  older plugins still show the old behaviour. `cull_offscreen` and the
+  pre-render framing check also read such a camera's own aspect. (dhu.35)
+- A timeout or "Studio is busy" answer now checks `GET /dialog` at once: if
+  a dialog is open (often one the call itself opened, such as Character Load
+  Options), the error names it with its buttons and points to
+  `daz_respond_to_dialog`, instead of only saying Studio may still be busy.
+  `daz_status` reads `GET /health`, so it reports `main_thread_state` and
+  `modal` too (falls back to `/status` on plugins without it).
 
 - `daz_undo` runs on dazpy's `undo_last(steps)` / `redo_last(steps)` and
   `undo_status()` instead of its own inline `DzUndoStack` script. Output is
@@ -471,6 +589,13 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Fixed
 
+- `daz_render(canvases=...)` could crash DAZ Studio 6 on a later render. Canvas
+  definitions have no Qt parent, so the script engine's garbage collector
+  freed the ones a script had touched while Render Settings still listed them;
+  the next lookup crashed in `QV4::QObjectWrapper::wrap`. The setup and
+  restore scripts now keep every canvas they touch referenced, find canvases
+  by walking the list instead of `findCanvasDefinition`, and refuse with a
+  "restart DAZ Studio" error when the list already holds a freed entry.
 - `daz_apply_material_preset` refused stock presets that load fine: the
   missing-maps preflight did not decode DSON's percent-encoded paths (`%20`)
   and treated `image_library` ids (`"X.jpg"`) as file paths. Fork Bug 23.

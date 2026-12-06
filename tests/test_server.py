@@ -130,25 +130,30 @@ async def test_daz_status_ok(mock_daz):
     # A server as new as the installed dazpy (an older one triggers its
     # ServerVersionWarning; dazpy's own tests cover that warning).
     import dazpy
-    mock_daz.get("/status").mock(
+    mock_daz.get("/status").mock(  # dazpy's version check
         return_value=httpx.Response(200, json={"running": True, "version": dazpy.__version__})
     )
+    mock_daz.get("/health").mock(return_value=httpx.Response(200, json={
+        "running": True, "version": dazpy.__version__, "main_thread_state": "ready"}))
     mock_daz.get("/capabilities").mock(  # an older plugin without the route
         return_value=httpx.Response(404, json={"success": False, "error": "Not found"}))
     result = await daz_status()
     assert result["running"] is True
     assert result["version"] == dazpy.__version__
     assert result["capabilities"] is None
+    assert result["main_thread_state"] == "ready"
 
 
 async def test_daz_status_connect_error(mock_daz):
     mock_daz.get("/status").mock(side_effect=httpx.ConnectError("refused"))
+    mock_daz.get("/health").mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(ToolError, match="DAZ Studio is running"):
         await daz_status()
 
 
 async def test_daz_status_unauthorized(mock_daz):
     mock_daz.get("/status").mock(return_value=httpx.Response(401))
+    mock_daz.get("/health").mock(return_value=httpx.Response(401))
     with pytest.raises(ToolError, match="Authentication failed"):
         await daz_status()
 
@@ -1384,7 +1389,7 @@ async def test_daz_execute_timeout_says_studio_may_still_be_busy(mock_daz):
     message = str(info.value)
     assert "may still be running" in message
     assert "Don't retry" in message
-    assert "script_running_ms" in message
+    assert "main_thread_state" in message
 
 
 async def test_daz_execute_busy_passes_the_server_reason_through(mock_daz):

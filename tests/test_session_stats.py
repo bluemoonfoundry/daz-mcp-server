@@ -166,3 +166,147 @@ async def test_reset_returns_the_stats_then_clears_them():
     assert second["total_calls"] == 0
     assert second["session"] is None
     assert "reset" not in second
+
+
+def test_response_bytes_are_summed_per_tool_and_listed_in_the_timeline():
+    _session_stats.record_call("a", 10.0, None, start=0.0, response_bytes=100)
+    _session_stats.record_call("a", 10.0, None, start=1.0, response_bytes=300)
+    _session_stats.record_call("b", 10.0, None, start=2.0)  # size not measured
+    stats = _session_stats.performance_stats()
+    assert stats["tools"]["a"]["response_bytes"] == {"total": 400, "avg": 200, "max": 300}
+    assert "response_bytes" not in stats["tools"]["b"]
+    assert [c.get("response_bytes") for c in stats["session"]["timeline"]] == [100, 300, None]
+
+
+def test_gap_before_ms_is_per_tool_and_zero_for_parallel_calls():
+    _session_stats.record_call("a", 1000.0, None, start=0.0)  # first call: no gap
+    _session_stats.record_call("b", 1000.0, None, start=3.0)  # 2 s after a ended
+    _session_stats.record_call("a", 500.0, None, start=3.5)   # overlaps b
+    _session_stats.record_call("a", 100.0, None, start=5.0)   # 1 s after b ended
+    stats = _session_stats.performance_stats()
+    assert stats["tools"]["b"]["gap_before_ms"] == {"avg": 2000.0, "max": 2000.0}
+    assert stats["tools"]["a"]["gap_before_ms"] == {"avg": 500.0, "max": 1000.0}
+    assert "rough proxy" in stats["notes"]["gap_before_ms"]
+
+
+async def test_middleware_measures_response_size():
+    async with Client(_server()) as client:
+        await client.call_tool("ok_tool", {"x": 1})
+        with pytest.raises(Exception):
+            await client.call_tool("failing_tool", {"label": "Genesis 9"})
+    tools = _session_stats.performance_stats()["tools"]
+    assert tools["ok_tool"]["response_bytes"]["max"] > 0
+    assert tools["failing_tool"]["response_bytes"]["max"] >= len("Node not found: Genesis 9")
+
+
+# --- queue_wait_ms / exec_ms from DazScriptServer results (dhu.25) ----------
+
+def test_daz_timings_are_summed_per_tool_and_listed_in_the_timeline():
+    _session_stats.record_call("a", 900.0, None, start=0.0,
+                               daz_timing={"queue_wait_ms": 600, "exec_ms": 200})
+    _session_stats.record_call("a", 300.0, None, start=1.0,
+                               daz_timing={"queue_wait_ms": 0, "exec_ms": 100})
+    _session_stats.record_call("b", 10.0, None, start=2.0)  # never reached DAZ
+    stats = _session_stats.performance_stats()
+    assert stats["tools"]["a"]["queue_wait_ms"] == {"total": 600, "avg": 300.0, "max": 600}
+    assert stats["tools"]["a"]["exec_ms"] == {"total": 300, "avg": 150.0, "max": 200}
+    assert "queue_wait_ms" not in stats["tools"]["b"]
+    assert "exec_ms" not in stats["tools"]["b"]
+    timeline = stats["session"]["timeline"]
+    assert (timeline[0]["queue_wait_ms"], timeline[0]["exec_ms"]) == (600, 200)
+    assert "queue_wait_ms" not in timeline[2]
+    assert "contention" in stats["notes"]["queue_wait_ms"]
+
+
+def test_note_daz_timing_outside_a_tool_call_is_ignored():
+    _session_stats.note_daz_timing({"queue_wait_ms": 5, "exec_ms": 5})
+    assert _session_stats.performance_stats()["total_calls"] == 0
+
+
+class _Result:
+    def __init__(self, queue_wait_ms, exec_ms):
+        self.queue_wait_ms = queue_wait_ms
+        self.exec_ms = exec_ms
+
+
+def _timed_server() -> FastMCP:
+    app = FastMCP("timed-test")
+    app.add_middleware(_session_stats.SessionStatsMiddleware())
+
+    @app.tool()
+    async def two_requests() -> str:
+        # One tool call can make several DAZ requests: their timings add up.
+        _session_stats.note_daz_timing(_Result(400, 50))
+        _session_stats.note_daz_timing({"queue_wait_ms": 100, "exec_ms": 25})
+        _session_stats.note_daz_timing(_Result(None, None))  # older server
+        return "ok"
+
+    @app.tool()
+    async def in_a_thread() -> str:
+        import asyncio  # pylint: disable=import-outside-toplevel
+        await asyncio.to_thread(_session_stats.note_daz_timing, _Result(7, 3))
+        return "ok"
+
+    @app.tool()
+    async def old_server() -> str:
+        _session_stats.note_daz_timing(_Result(None, None))
+        return "ok"
+
+    return app
+
+
+async def test_middleware_collects_daz_timings_from_the_tool_call():
+    async with Client(_timed_server()) as client:
+        await client.call_tool("two_requests", {})
+        await client.call_tool("in_a_thread", {})
+        await client.call_tool("old_server", {})
+    tools = _session_stats.performance_stats()["tools"]
+    assert tools["two_requests"]["queue_wait_ms"]["total"] == 500
+    assert tools["two_requests"]["exec_ms"]["total"] == 75
+    # run_dazpy runs scene calls in a worker thread; the timing still lands.
+    assert tools["in_a_thread"]["exec_ms"]["total"] == 3
+    assert "exec_ms" not in tools["old_server"]
+
+
+async def test_timed_async_client_reports_execute_timings():
+    import respx  # pylint: disable=import-outside-toplevel
+    import httpx  # pylint: disable=import-outside-toplevel
+    from daz_mcp_server._client import TimedAsyncDazClient  # pylint: disable=import-outside-toplevel
+
+    app = FastMCP("client-test")
+    app.add_middleware(_session_stats.SessionStatsMiddleware())
+
+    async with TimedAsyncDazClient(host="localhost", port=18811, token="",
+                                   check_version=False) as daz:
+        @app.tool()
+        async def run_script() -> str:
+            await daz.execute("1")
+            await daz.get_request_result("req-1")
+            return "ok"
+
+        with respx.mock(base_url="http://localhost:18811") as router:
+            router.post("/execute").mock(return_value=httpx.Response(200, json={
+                "success": True, "result": 1, "output": [], "request_id": "r",
+                "queue_wait_ms": 1200, "exec_ms": 30}))
+            router.get("/requests/req-1/result").mock(return_value=httpx.Response(
+                200, json={"success": True, "result": 2, "queue_wait_ms": 5, "exec_ms": 70}))
+            async with Client(app) as client:
+                await client.call_tool("run_script", {})
+    entry = _session_stats.performance_stats()["tools"]["run_script"]
+    assert entry["queue_wait_ms"]["total"] == 1205
+    assert entry["exec_ms"]["total"] == 100
+
+
+def test_timed_sync_client_wraps_the_timed_methods():
+    from daz_mcp_server._client import TimedDazClient, get_daz_client  # pylint: disable=import-outside-toplevel
+    from dazpy import DazClient  # pylint: disable=import-outside-toplevel
+    assert issubclass(TimedDazClient, DazClient)
+    for name in ("execute", "execute_file", "execute_registered", "get_request_result"):
+        assert getattr(TimedDazClient, name) is not getattr(DazClient, name)
+    assert get_daz_client.__module__ == "daz_mcp_server._client"
+
+
+def test_lifespan_uses_the_timed_async_client():
+    import inspect  # pylint: disable=import-outside-toplevel
+    from daz_mcp_server import _mcp  # pylint: disable=import-outside-toplevel
+    assert "TimedAsyncDazClient(" in inspect.getsource(_mcp._lifespan)

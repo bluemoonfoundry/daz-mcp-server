@@ -16,7 +16,7 @@ _VALID_ENV_MODES = {0, 1, 2, 3}
 
 _VALID_VISUAL_STYLES = frozenset({
     "cinematic", "noir", "golden-hour", "blue-hour",
-    "high-key", "low-key", "documentary", "fantasy",
+    "high-key", "low-key", "documentary", "fantasy", "horror-underlight",
 })
 
 
@@ -259,6 +259,8 @@ async def daz_apply_visual_style(
             - "low-key"      Dark, moody, shadows dominate. Thriller/horror.
             - "documentary"  Natural-feeling, moderate contrast. Interview/realistic.
             - "fantasy"      Ethereal, glowing rim, soft key. Magical/otherworldly.
+            - "horror-underlight"  Key from below the face, no fill. Campfire/horror.
+            ``_`` works for ``-`` in every name.
         subject_label: Scene node to aim lights at and position lights around.
             If omitted, lights are positioned relative to scene origin.
         intensity: Scale factor for all light flux values (default 1.0).
@@ -278,6 +280,7 @@ async def daz_apply_visual_style(
         - Combine with daz_set_scene_atmosphere for additional environment control
         - For time-based mood changes use daz_animate_light on the Style_* lights
     """
+    style_name = style_name.strip().lower().replace("_", "-")
     if style_name not in _VALID_VISUAL_STYLES:
         raise ToolError(
             f"Invalid style_name '{style_name}'. "
