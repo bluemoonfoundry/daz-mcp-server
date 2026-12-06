@@ -69,7 +69,7 @@ def test_close_daz_client_closes_the_session_and_its_scene(monkeypatch):
         def __init__(self, client):
             self._client = client
 
-    monkeypatch.setattr(_client, "DazClient", FakeClient)
+    monkeypatch.setattr(_client, "TimedDazClient", FakeClient)
     monkeypatch.setattr(_client, "DazScene", FakeScene)
     monkeypatch.setattr(_client, "_daz_client", None)
     monkeypatch.setattr(_client, "_daz_scene", None)
@@ -93,7 +93,7 @@ def test_close_daz_client_keeps_an_injected_test_scene(monkeypatch):
             pass
 
     injected = object()
-    monkeypatch.setattr(_client, "DazClient", FakeClient)
+    monkeypatch.setattr(_client, "TimedDazClient", FakeClient)
     monkeypatch.setattr(_client, "_daz_client", None)
     monkeypatch.setattr(_client, "_daz_scene", injected)
     _client.get_daz_client()

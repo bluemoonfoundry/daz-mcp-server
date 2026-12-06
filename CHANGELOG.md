@@ -12,6 +12,12 @@ Requires dazpy 2.20.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `queue_wait_ms` and `exec_ms` per tool in `daz_get_performance_stats`
+  (total, average and max, plus each call in the `timeline`): how long a
+  call's DAZ requests waited for Studio's main thread versus how long their
+  scripts ran, so a slow call reads as contention or as a slow script. Taken
+  from every script result, job result and scene call. (dhu.25)
+
 - `drape_dforce` on `daz_sit_on`: after seating, simulate the figure's dForce
   clothing with an animated lift (lowered from 25 cm above over frames 0-30,
   other figures' dForce items frozen) so a skirt rests on the cushion instead

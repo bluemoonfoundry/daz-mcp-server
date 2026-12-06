@@ -19,6 +19,7 @@ from fastmcp.exceptions import ToolError
 from ._client import (
     CONTENT_BROWSER_URL,
     DAZ_TIMEOUT,
+    TimedAsyncDazClient,
     close_daz_client,
     daz_client_options,
     get_async_daz_client,
@@ -164,7 +165,7 @@ async def _execute_render_batch(body: dict[str, Any],
 async def _lifespan(server: FastMCP):  # pylint: disable=unused-argument
     # `server` is required by FastMCP's lifespan callback signature.
     try:
-        async with AsyncDazClient(**daz_client_options()) as client:
+        async with TimedAsyncDazClient(**daz_client_options()) as client:
             set_async_daz_client(client)
             await _register_scripts(client)
             async with httpx.AsyncClient(

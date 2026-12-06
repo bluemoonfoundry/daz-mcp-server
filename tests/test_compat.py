@@ -162,7 +162,7 @@ def test_lifespan_wires_async_client(monkeypatch):
         async def __aexit__(self, *exc):
             return None
 
-    monkeypatch.setattr(_mcp, "AsyncDazClient", FakeClient)
+    monkeypatch.setattr(_mcp, "TimedAsyncDazClient", FakeClient)
     monkeypatch.setattr(_mcp, "_register_scripts", AsyncMock())
 
     async def run():
