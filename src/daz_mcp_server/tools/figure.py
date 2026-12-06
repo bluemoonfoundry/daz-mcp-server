@@ -321,6 +321,7 @@ async def daz_sit_on(
     max_gap: float = 2.0,
     max_penetration: float = 1.0,
     include_clothing: bool = False,
+    drape_dforce: bool = False,
 ) -> dict[str, Any]:
     """Seat a figure already in a sitting pose on a chair, sofa or bed prop.
 
@@ -344,12 +345,16 @@ async def daz_sit_on(
             (default False; fitted clothes stay within the limit, a thick
             coat, skirt or gown may not). Slower on heavy outfits; long hair
             through a backrest counts as an obstacle.
+        drape_dforce: Then simulate its dForce clothing so a skirt rests on
+            the seat (lowered over frames 0-30, other figures' dForce items
+            frozen) and check it as include_clothing. Slow; leaves the
+            timeline on frame 30, which shows the drape.
 
     Returns: success, passed (fit within limits), seat_point [x,y,z],
     yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
     penetration, ..., clothing_checked, penetrating_node and obstacle_node
     (the worst figure or item)}, surface, plans (facings tried, best first),
-    interaction.
+    interaction, drape ({simulated, items, held, frame} or null), warnings.
     """
     if seat is not None and near is not None:
         raise ToolError("pass seat or near, not both")
@@ -373,7 +378,7 @@ async def daz_sit_on(
         result = dz_seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
                              turn=turn, seat=seat, near=near_point,
                              max_gap=max_gap, max_penetration=max_penetration,
-                             include_clothing=include_clothing)
+                             include_clothing=include_clothing, drape_dforce=drape_dforce)
         return {"success": True, "passed": result.passed, **result.to_dict()}
 
     return await run_tool(_run)

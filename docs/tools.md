@@ -1792,6 +1792,7 @@ Returns:
 | `max_gap` | float | `2.0` |  |
 | `max_penetration` | float | `1.0` |  |
 | `include_clothing` | bool | `False` |  |
+| `drape_dforce` | bool | `False` |  |
 
 ```text
 Seat a figure already in a sitting pose on a chair, sofa or bed prop.
@@ -1816,12 +1817,16 @@ Args:
         (default False; fitted clothes stay within the limit, a thick
         coat, skirt or gown may not). Slower on heavy outfits; long hair
         through a backrest counts as an obstacle.
+    drape_dforce: Then simulate its dForce clothing so a skirt rests on
+        the seat (lowered over frames 0-30, other figures' dForce items
+        frozen) and check it as include_clothing. Slow; leaves the
+        timeline on frame 30, which shows the drape.
 
 Returns: success, passed (fit within limits), seat_point [x,y,z],
 yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
 penetration, ..., clothing_checked, penetrating_node and obstacle_node
 (the worst figure or item)}, surface, plans (facings tried, best first),
-interaction.
+interaction, drape ({simulated, items, held, frame} or null), warnings.
 ```
 
 ## camera

@@ -30,7 +30,8 @@ BUDGETS = {
     # 284,500 before daz_sit_on (daz-mcp-server-dhu.23).
     # 285,500 before daz_dialog_rules and remember= on daz_respond_to_dialog (dhu.2).
     # 288,500 before cull_offscreen / cull_margin on the three render tools (dhu.16).
-    "expert": 289_500,
+    # 289,500 before drape_dforce on daz_sit_on (dhu.31).
+    "expert": 290_000,
 }
 
 

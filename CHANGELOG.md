@@ -11,6 +11,13 @@ Requires dazpy 2.19.0 or later, for the new primitives these tools use
 
 ### Added
 
+- `drape_dforce` on `daz_sit_on`: after seating, simulate the figure's dForce
+  clothing with an animated lift (lowered from 25 cm above over frames 0-30,
+  other figures' dForce items frozen) so a skirt rests on the cushion instead
+  of going through it, then check it as `include_clothing`. Leaves the
+  timeline on frame 30, which shows the drape; `drape` in the result lists
+  what was simulated. Live: skirt 6.8 cm into a sofa -> 0.22 cm. Needs
+  dazpy's `seat.drape_seated`. (dhu.31)
 - `cull_offscreen` / `cull_margin` on `daz_render`, `daz_render_with_camera`
   and `daz_batch_render_cameras` (wait=True): hide, for the render only, every
   mesh whose bounding box lies entirely outside the camera's view widened by

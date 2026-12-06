@@ -40,7 +40,7 @@ async def test_seats_the_figure_and_reports_the_fit(calls):
                       {"footprint": None, "turn": True, "seat": None, "near": None,
                        "max_gap": seat.MAX_PELVIS_GAP_CM,
                        "max_penetration": seat.MAX_PENETRATION_CM,
-                       "include_clothing": False})]
+                       "include_clothing": False, "drape_dforce": False})]
     assert out["success"] is True
     assert out["passed"] is True
     assert out["seat_point"] == [0.0, 55.0, -8.0]
@@ -56,7 +56,7 @@ async def test_passes_footprint_turn_and_limits(calls):
                                   max_gap=1.0, max_penetration=0.5)
     assert calls[0][3] == {"footprint": (-50.0, -40.0, 0.0, 40.0), "turn": False,
                            "seat": None, "near": None, "max_gap": 1.0, "max_penetration": 0.5,
-                           "include_clothing": False}
+                           "include_clothing": False, "drape_dforce": False}
     assert out["success"] is True  # it was seated ...
     assert out["passed"] is False  # ... but outside the fit limits
 
@@ -64,6 +64,12 @@ async def test_passes_footprint_turn_and_limits(calls):
 async def test_passes_include_clothing(calls):
     await figure.daz_sit_on("Alice", "Sofa", include_clothing=True)
     assert calls[0][3]["include_clothing"] is True
+
+
+async def test_passes_drape_dforce(calls):
+    out = await figure.daz_sit_on("Alice", "Sofa", drape_dforce=True)
+    assert calls[0][3]["drape_dforce"] is True
+    assert "drape" in out
 
 
 async def test_passes_seat_and_near(calls):
