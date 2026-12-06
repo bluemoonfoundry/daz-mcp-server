@@ -1,6 +1,6 @@
 # daz-mcp-server
 
-**Version 0.10.0** | MCP Server for DAZ Studio
+**Version 0.11.0** | MCP Server for DAZ Studio
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that exposes DAZ Studio operations to Claude and other MCP clients. Built on [FastMCP](https://github.com/jlowin/fastmcp) and wraps the [DazScriptServer](https://github.com/bluemoonfoundry/daz-script-server) HTTP plugin.
 
@@ -25,7 +25,6 @@ This MCP server allows Claude (via Claude Desktop or other MCP clients) to contr
 - **Generate complete scenes from natural language descriptions**
 - **Create multi-camera shot sequences (orbit, push-in, shot-reverse-shot)**
 - **Choreograph animated conversations with dialogue beats**
-- **Record and replay operation macros for workflow automation**
 - Execute arbitrary DazScript code
 - Access comprehensive DazScript documentation and examples
 
@@ -77,7 +76,7 @@ clone or install by hand. Point your MCP client at it (see
 uvx daz-mcp-server   # starts the stdio MCP server; your MCP client normally runs this
 ```
 
-`uvx` picks up new releases automatically; pin one with `uvx daz-mcp-server@0.9.0`.
+`uvx` picks up new releases automatically; pin one with `uvx daz-mcp-server@0.11.0`.
 
 ### Using pip (alternative)
 
@@ -109,7 +108,8 @@ matching dazpy; the plugin is installed separately in Daz Studio
 
 | daz-mcp-server | dazpy | Daz Studio plugin |
 |---|---|---|
-| 0.10.0 | >= 2.20.0 | >= 2.12 |
+| 0.11.0 | >= 2.20.0 | >= 2.12 |
+| 0.10.0 | >= 2.16.0 | >= 2.12 |
 | 0.9.0 | >= 2.15.0 | >= 2.12 |
 | 0.8.0 | >= 2.13.0 | >= 2.12 |
 
@@ -187,10 +187,28 @@ as slash commands or prompt pickers.
 
 All low-level primitives are available for development and unusual scene
 surgery by setting `DAZ_MCP_PROFILE=expert` in the MCP server's `env`
-configuration and restarting the MCP client. That lists every tool, about 65k
+configuration and restarting the MCP client. That lists every tool, about 72k
 tokens of tool descriptions; `uv run python scripts/profile_budget.py` prints
 the cost of each profile and domain. Worked examples for the expert tools are
 in the `daz://guide/tool_examples` resource.
+
+### Changes in 0.11.0
+
+Requires dazpy 2.20.0 (installed for you). A few features also need a current
+DazScriptServer plugin; with an older one they report that instead of failing
+silently. Full list in the [changelog](CHANGELOG.md).
+
+- **New `desktop` profile for Claude Desktop** (`DAZ_MCP_PROFILE=desktop`): Claude Desktop can't put script files on your PC, so this profile adds inline DazScript (`daz_execute`, `daz_submit_script`, `daz_write_script`), read-only scene tools and `daz_undo`. Add tool domains after a comma (`desktop,render`) to bring in only the tools a task needs.
+- **The model can see what it built**: `daz_preview` returns a viewport image of the scene in a second or two, in every profile.
+- **Starter prompts** in every profile: `daz_portrait`, `daz_conversation_coverage`, `daz_product_turnaround` and `daz_author_recipe`, shown by most clients as slash commands.
+- **Scene recipes v2**: refer to assets by path, product name or a library search, and declare presets and what each figure wears.
+- **Recovering from Studio dialogs**: when DAZ Studio is blocked on a prompt, tools say which one; `daz_get_dialog` and `daz_respond_to_dialog` read and answer it, and `remember=True` answers that dialog automatically next time.
+- **Crowds and seating**: `daz_populate_crowd` fills a background with instanced billboard figures where depth of field blurs them; `daz_sit_on` seats a sitting figure on a chair, sofa or bed, checks the fit, and can drape dForce clothing over the seat.
+- **Rendering**: one render tool per job with `wait=False` for background renders; depth and normal passes; opt-in culling of off-camera meshes; `daz_render_animation(video="mp4")` and `daz_encode_frames` turn frames into a video with ffmpeg.
+- **Content and rigging**: save poses, wearable presets and modifier (morph) assets to your Content Library, render their thumbnails, and edit rigidity and skin weights, hidden facets and geometry shells.
+- `daz_get_performance_stats` (now in the compact profile) shows where a session's time went, including time spent waiting for Studio versus running scripts.
+- Fixes worth knowing: keyframe tools keyed "frame 30" at frame 0.19; `daz_set_emotion` barely moved stock Genesis 8/9 faces; `daz_execute`'s `args` never reached the script.
+- **Breaking / deprecated**: `daz_submit_job` and the macro tools (which never recorded anything) are removed; use `daz_run_script_job`. The `*_async` render tools and `daz_execute_file[_async]` still work but go away in 0.12.0.
 
 ### Changes in 0.9.0
 
@@ -649,7 +667,7 @@ daz-mcp-server/
 
 ### Architecture
 
-- **FastMCP 3.x server** with stdio transport (186 tools registered; 10 visible in the default `compact` profile, 24 in `desktop`)
+- **FastMCP 3.x server** with stdio transport (186 tools registered; 11 visible in the default `compact` profile, 25 in `desktop`)
 - **Profiled model boundary**: the compact facade is selected by default; `DAZ_MCP_PROFILE=desktop` adds direct scripting for clients without access to the DAZ machine's files; `DAZ_MCP_PROFILE=expert` reveals every detailed tool without changing their implementation
 - **Modular tool package**: focused modules under `tools/`; decorators fire at import time via the shared `mcp` instance from `_mcp.py`, avoiding circular imports with `server.py`
 - **One DazScriptServer protocol client**: `dazpy.aio.AsyncDazClient` owns endpoint URLs, wire payloads, timeout policy, request lifecycle, SSE streams, and typed errors

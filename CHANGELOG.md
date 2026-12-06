@@ -5,10 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-06
+
 Requires dazpy 2.20.0 or later, for the new primitives these tools use
 (node references, property search, material, keyframe and pose helpers),
 2.18.0's dForce fix, 2.19.0's undo stack and material map helpers, and
 2.20.0's dialog recovery, crowds, seating and result timings.
+
+186 tools are registered: 11 in the default `compact` profile, 25 in
+`desktop`, all of them in `expert`.
 
 ### Added
 
@@ -114,6 +119,152 @@ Requires dazpy 2.20.0 or later, for the new primitives these tools use
   per tool (the gap is approximate: it includes client overhead and human
   time), and `response_bytes` per timeline entry. (daz-mcp-server-dhu.4)
 
+- `daz_load_file(dismiss_missing_files=True)`: opt-in, Windows-only. Skips
+  the files Studio can't find by dismissing its Missing Files prompts, which
+  otherwise block the call, and returns `dialogs_dismissed` and
+  `missing_files` (read from Studio's log). Works on Studio 4.24, whose Qt 4
+  prompts expose no widgets (a posted Enter accepts the summary), and on
+  Studio 6, where the per-file prompt gets Skip, never Enter. Material
+  presets with missing maps are still refused up front. From the BlackByteDE
+  fork (bacb15f), where it was on by default. (daz-mcp-server-949.10)
+- `daz_get_rigidity_weights` / `daz_set_rigidity_weights`: read and write the
+  rigidity weight map (Node Weight Map Brush "Rigid") per vertex, sparse or
+  dense, or per face/material group, creating the map if missing. Harvested
+  from the BlackByteDE fork (dcd32ca). (daz-mcp-server-949.8)
+- `daz_get_hidden_facets` / `daz_set_hidden_facets`: read, hide or show whole
+  face groups or surfaces of a mesh the Geometry Editor way, rebuilding the
+  cached mesh so the viewport and exporters see it at once (pairs with
+  `daz_export_obj(include_hidden=...)`). Not saved in the `.duf`. Harvested
+  from the BlackByteDE fork (bacb15f): Bug-Katalog #35 ("no hide state for
+  scripts") was a misdiagnosis. (daz-mcp-server-949.7)
+- `daz_set_morph_projection`: report, switch off (removing the morphs
+  already projected) or back on the auto-follow morph projection of fitted
+  items, for rigid items such as head-weighted hair. `daz_fit_clothing` takes
+  `morph_projection=False` to switch it off before fitting, and then removes
+  morphs left over from an earlier fit. Harvested from the BlackByteDE fork
+  (4a1604e); its check never matched on Studio 4.24 (property wrappers are
+  not `===`) and now compares owners by elementID. (daz-mcp-server-949.6)
+- `daz_save_pose_preset`: save a figure's pose as a Content Library Pose
+  Preset, headless through `DzPoseAssetFilter.doSave()`. By default the
+  scene's animated range; `current_frame_only`, `start_frame` / `end_frame`,
+  `include_morphs`, `bypass_filter`, `overwrite`, `compress` and `thumbnail`.
+  Reports the channels written. Harvested from the BlackByteDE fork
+  (46ea3c7), with an overwrite guard added. (daz-mcp-server-949.5)
+- `daz_render_asset_thumbnail` writes the Content Library thumbnails for an
+  asset `.duf` (`<name>.duf.png` 91 px and `<name>.tip.png` 256 px, transparent
+  background) with a Viewport-engine render from a temporary camera, then
+  restores visibility, render settings, viewport camera and selection. No asset
+  save writes them. Harvested from the BlackByteDE fork (8be53bb); its node
+  comparison hid the subject on Studio 4.24 (script wrappers of one node are
+  not `===` there), so the script compares elementIDs. (daz-mcp-server-949.2)
+
+- `daz_get_performance_stats` is now in the compact profile and reports where a
+  session's time went: a `session` block with `span_s`, `tool_busy_s`,
+  `between_calls_s`, `tool_share_pct` and a per-call `timeline` (with the gap
+  before each call). `reset=true` returns the stats and clears them, so one
+  task can be timed on its own.
+
+- `daz_save_wearable_preset` can re-save a preset repeatedly, as a product
+  workflow needs: `overwrite=True` answers Studio's "File Already Exists"
+  prompt (an existing file is refused without it, before any dialog opens);
+  `include_pose=True` ticks the Pose tab's "Include Pose Settings in Preset"
+  with `pose_selection="modified"` (Check Only > Check All Modified Only:
+  only what differs from default, e.g. a heel pose) or `"all"`; and
+  `include_simulation_data` / `compress` are set on every save. It refuses on
+  DAZ Studio 4 and cancels the dialog on any failure. Verified live on DS 6.26
+  with a figure in posed high heels: 16 pose entries saved (4,412 with
+  `"all"`), three overwrite re-saves in a row, and loading the preset onto
+  the reset figure restores the heels and the foot pose.
+- `daz_save_modifier_asset` (`content` domain, Windows only): saves named
+  morphs of a node as Content-Library Modifier Assets (`.dsf`), so they load
+  with the item in every scene. Studio's script API writes nothing for this
+  (Bug-Katalog #37), so it drives the Modifier Asset(s) dialog by UI
+  Automation and keyboard, checks the morph names first, cancels the dialog
+  on any failure and verifies the written files. Harvested from the
+  BlackByteDE fork (6728ebb) and fixed for DS 6.26, where the dialog's tree
+  reports only the rows on screen (rows are now reached by walking the tree
+  with the keyboard) and the Asset Directory field ignores arrow keys (now
+  picked from its menu button). DAZ Studio 6 only: refuses on DS4, whose
+  Qt 4 dialogs UI Automation cannot drive. Verified live on DS 6.26 with a
+  100-morph outfit.
+- MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
+  `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
+  the tools to use and a scene recipe skeleton built from its arguments
+  (validated against the recipe schema in the tests). Restricted profiles now
+  re-enable prompts along with resources.
+- `daz_sample_figure_frames(frames, figure, bones, surfaces)` (`animation`
+  domain): evaluates a figure at up to 200 frames in one native call
+  (`/geometry/frames`) and returns per frame the world bounding box, the
+  lowest point and any requested bone positions, so an agent can check an
+  animation (feet through the floor, a hand reaching a target) without
+  rendering.
+- `daz_status` adds `capabilities`: a summary of the server's
+  `GET /capabilities` (Studio version, enabled features, limits, render
+  engines, companion plugins, artifact folders, route counts). `null` with a
+  note on plugins that predate the route.
+- `daz_undo(steps=1, redo=False)` (desktop profile and up, `scene` domain):
+  steps DAZ Studio's undo stack back or forward up to 50 steps and returns
+  the captions it stepped over plus what Edit > Undo / Redo would show next;
+  `steps=0` only reports the stack.
+- **`desktop` tool profile** (`DAZ_MCP_PROFILE=desktop`) for Claude Desktop and
+  other clients that cannot write files on the DAZ Studio machine. The compact
+  job tools need a `.dsa` file that already exists there, so in Claude Desktop
+  (whose scripts live in its own sandbox) `daz_run_script_job` failed with a
+  path DAZ Studio could not see. `desktop` keeps every compact tool and adds
+  `daz_execute`, two new tools, `daz_submit_script` (queue inline DazScript as
+  a job) and `daz_write_script` (DAZ Studio saves a `.dsa` under its temp
+  folder and returns the path for `daz_run_script_job`), plus
+  `daz_script_help`, `daz_validate_script`, `daz_explain_last_error`,
+  `daz_status` and read-only scene tools. `compact` is unchanged. The
+  README's Claude Desktop config uses `desktop`.
+- Scene recipe v2 in the recipe tools: asset references (`path`, `product`,
+  `sku`, `find`, `file`, `type`, `resolved`), actor `node` take-over,
+  `presets` and `wearing`. `daz://recipe/schema` now serves the v2 schema
+  (`daz://recipe/schema/1` still serves v1). `find` uses the content browser
+  when `DAZ_BROWSER_URL` is set and reachable, otherwise Studio's search.
+
+- Optional `idempotency_key` on the job and render submission tools
+  (`daz_run_script_job`, `daz_submit_script`, `daz_execute_file_async`,
+  `daz_render_async`, `daz_render_with_camera_async`,
+  `daz_batch_render_cameras_async`, `daz_render_batch`,
+  `daz_render_animation_async`). MCP clients retry tool calls that time out;
+  resubmitting with the same key and arguments returns the original request
+  instead of queuing a second render or job. A key still being processed or
+  reused with different arguments gives a clear error.
+
+- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
+  of the scene, from the active render camera or a named one, returned as an
+  image in about two seconds, so the model can see what it built. It renders
+  into the server's first allowed artifact folder and downloads through
+  `/artifacts`, so it also works when the MCP server runs on another machine.
+
+- MCP tool annotations on every tool (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so clients can auto-approve reads and
+  warn before destructive calls. Four categories (`_annotations.py`): 55
+  read-only, 43 edit, 36 create and 28 destructive tools (deleting, replacing
+  the scene, overwriting files, irreversible conversions, arbitrary
+  DazScript).
+
+- Tool domains for the restricted profiles: `DAZ_MCP_PROFILE=desktop,render`
+  adds just the render tools. Domains: `scene`, `figure`, `camera`, `render`,
+  `animation`, `cinematic`, `materials`, `wardrobe`, `content`, `scripting`.
+  `compact,render` costs about 10k tokens of tool descriptions; `expert`
+  about 65k.
+- `scripts/profile_budget.py` prints each profile's tool-list size, and
+  `tests/test_profile_budget.py` holds the context budgets CI enforces.
+
+- Rigging tools (Bug-Katalog #30, from fork commit 31475bb):
+  `daz_create_child_bone` adds a bone under an existing bone of a figure, and
+  `daz_set_skin_weights` writes dense or sparse per-vertex weights for one or
+  more bones. Both re-normalize the skin binding, without which Studio ignores
+  weights added at runtime.
+- Geometry shell tools (Bug-Katalog #31/#35, from fork commits e8767d2 and
+  b275241), in the new `tools/shell.py`: `daz_create_geometry_shell` (clicks
+  Studio's confirmation dialog through Windows UI Automation by default),
+  `daz_list_geometry_shells`, and `daz_get_shell_visibility` /
+  `daz_set_shell_visibility` to show or hide a shell's face groups, the only
+  per-face-group visibility scripts can reach.
+
 ### Changed
 
 - `width`/`height` on the render tools now set the size even when the render
@@ -186,156 +337,6 @@ Requires dazpy 2.20.0 or later, for the new primitives these tools use
   every bone-rotation `setValue()` costs about 10 ms (corrective morphs), so
   trial-and-error pose solvers freeze Studio for 20 s to minutes; compute the
   angles in JS and set each rotation once.
-
-### Added
-
-- `daz_load_file(dismiss_missing_files=True)`: opt-in, Windows-only. Skips
-  the files Studio can't find by dismissing its Missing Files prompts, which
-  otherwise block the call, and returns `dialogs_dismissed` and
-  `missing_files` (read from Studio's log). Works on Studio 4.24, whose Qt 4
-  prompts expose no widgets (a posted Enter accepts the summary), and on
-  Studio 6, where the per-file prompt gets Skip, never Enter. Material
-  presets with missing maps are still refused up front. From the BlackByteDE
-  fork (bacb15f), where it was on by default. (daz-mcp-server-949.10)
-- `daz_get_rigidity_weights` / `daz_set_rigidity_weights`: read and write the
-  rigidity weight map (Node Weight Map Brush "Rigid") per vertex, sparse or
-  dense, or per face/material group, creating the map if missing. Harvested
-  from the BlackByteDE fork (dcd32ca). (daz-mcp-server-949.8)
-- `daz_get_hidden_facets` / `daz_set_hidden_facets`: read, hide or show whole
-  face groups or surfaces of a mesh the Geometry Editor way, rebuilding the
-  cached mesh so the viewport and exporters see it at once (pairs with
-  `daz_export_obj(include_hidden=...)`). Not saved in the `.duf`. Harvested
-  from the BlackByteDE fork (bacb15f): Bug-Katalog #35 ("no hide state for
-  scripts") was a misdiagnosis. (daz-mcp-server-949.7)
-- `daz_set_morph_projection`: report, switch off (removing the morphs
-  already projected) or back on the auto-follow morph projection of fitted
-  items, for rigid items such as head-weighted hair. `daz_fit_clothing` takes
-  `morph_projection=False` to switch it off before fitting, and then removes
-  morphs left over from an earlier fit. Harvested from the BlackByteDE fork
-  (4a1604e); its check never matched on Studio 4.24 (property wrappers are
-  not `===`) and now compares owners by elementID. (daz-mcp-server-949.6)
-- `daz_save_pose_preset`: save a figure's pose as a Content Library Pose
-  Preset, headless through `DzPoseAssetFilter.doSave()`. By default the
-  scene's animated range; `current_frame_only`, `start_frame` / `end_frame`,
-  `include_morphs`, `bypass_filter`, `overwrite`, `compress` and `thumbnail`.
-  Reports the channels written. Harvested from the BlackByteDE fork
-  (46ea3c7), with an overwrite guard added. (daz-mcp-server-949.5)
-- `daz_render_asset_thumbnail` writes the Content Library thumbnails for an
-  asset `.duf` (`<name>.duf.png` 91 px and `<name>.tip.png` 256 px, transparent
-  background) with a Viewport-engine render from a temporary camera, then
-  restores visibility, render settings, viewport camera and selection. No asset
-  save writes them. Harvested from the BlackByteDE fork (8be53bb); its node
-  comparison hid the subject on Studio 4.24 (script wrappers of one node are
-  not `===` there), so the script compares elementIDs. (daz-mcp-server-949.2)
-
-- `daz_get_performance_stats` is now in the compact profile and reports where a
-  session's time went: a `session` block with `span_s`, `tool_busy_s`,
-  `between_calls_s`, `tool_share_pct` and a per-call `timeline` (with the gap
-  before each call). `reset=true` returns the stats and clears them, so one
-  task can be timed on its own.
-
-- `daz_save_wearable_preset` can re-save a preset repeatedly, as a product
-  workflow needs: `overwrite=True` answers Studio's "File Already Exists"
-  prompt (an existing file is refused without it, before any dialog opens);
-  `include_pose=True` ticks the Pose tab's "Include Pose Settings in Preset"
-  with `pose_selection="modified"` (Check Only > Check All Modified Only:
-  only what differs from default, e.g. a heel pose) or `"all"`; and
-  `include_simulation_data` / `compress` are set on every save. It refuses on
-  DAZ Studio 4 and cancels the dialog on any failure. Verified live on DS 6.26
-  with a figure in posed high heels: 16 pose entries saved (4,412 with
-  `"all"`), three overwrite re-saves in a row, and loading the preset onto
-  the reset figure restores the heels and the foot pose.
-- `daz_save_modifier_asset` (`content` domain, Windows only): saves named
-  morphs of a node as Content-Library Modifier Assets (`.dsf`), so they load
-  with the item in every scene. Studio's script API writes nothing for this
-  (Bug-Katalog #37), so it drives the Modifier Asset(s) dialog by UI
-  Automation and keyboard, checks the morph names first, cancels the dialog
-  on any failure and verifies the written files. Harvested from the
-  BlackByteDE fork (6728ebb) and fixed for DS 6.26, where the dialog's tree
-  reports only the rows on screen (rows are now reached by walking the tree
-  with the keyboard) and the Asset Directory field ignores arrow keys (now
-  picked from its menu button). DAZ Studio 6 only: refuses on DS4, whose
-  Qt 4 dialogs UI Automation cannot drive. Verified live on DS 6.26 with a
-  100-morph outfit. Expert now lists 171 tools.
-- MCP prompts, in every profile: `daz_portrait`, `daz_conversation_coverage`,
-  `daz_product_turnaround` and `daz_author_recipe`. Each gives the steps,
-  the tools to use and a scene recipe skeleton built from its arguments
-  (validated against the recipe schema in the tests). Restricted profiles now
-  re-enable prompts along with resources.
-- `daz_sample_figure_frames(frames, figure, bones, surfaces)` (`animation`
-  domain): evaluates a figure at up to 200 frames in one native call
-  (`/geometry/frames`) and returns per frame the world bounding box, the
-  lowest point and any requested bone positions, so an agent can check an
-  animation (feet through the floor, a hand reaching a target) without
-  rendering. Expert now lists 170 tools.
-- `daz_status` adds `capabilities`: a summary of the server's
-  `GET /capabilities` (Studio version, enabled features, limits, render
-  engines, companion plugins, artifact folders, route counts). `null` with a
-  note on plugins that predate the route.
-- `daz_undo(steps=1, redo=False)` (desktop profile and up, `scene` domain):
-  steps DAZ Studio's undo stack back or forward up to 50 steps and returns
-  the captions it stepped over plus what Edit > Undo / Redo would show next;
-  `steps=0` only reports the stack. Expert now lists 169 tools.
-- **`desktop` tool profile** (`DAZ_MCP_PROFILE=desktop`) for Claude Desktop and
-  other clients that cannot write files on the DAZ Studio machine. The compact
-  job tools need a `.dsa` file that already exists there, so in Claude Desktop
-  (whose scripts live in its own sandbox) `daz_run_script_job` failed with a
-  path DAZ Studio could not see. `desktop` keeps every compact tool and adds
-  `daz_execute`, two new tools, `daz_submit_script` (queue inline DazScript as
-  a job) and `daz_write_script` (DAZ Studio saves a `.dsa` under its temp
-  folder and returns the path for `daz_run_script_job`), plus
-  `daz_script_help`, `daz_validate_script`, `daz_explain_last_error`,
-  `daz_status` and read-only scene tools. `compact` is unchanged; `expert` now
-  lists 167 tools. The README's Claude Desktop config uses `desktop`.
-- Scene recipe v2 in the recipe tools: asset references (`path`, `product`,
-  `sku`, `find`, `file`, `type`, `resolved`), actor `node` take-over,
-  `presets` and `wearing`. `daz://recipe/schema` now serves the v2 schema
-  (`daz://recipe/schema/1` still serves v1). `find` uses the content browser
-  when `DAZ_BROWSER_URL` is set and reachable, otherwise Studio's search.
-
-- Optional `idempotency_key` on the job and render submission tools
-  (`daz_run_script_job`, `daz_submit_script`, `daz_execute_file_async`,
-  `daz_render_async`, `daz_render_with_camera_async`,
-  `daz_batch_render_cameras_async`, `daz_render_batch`,
-  `daz_render_animation_async`). MCP clients retry tool calls that time out;
-  resubmitting with the same key and arguments returns the original request
-  instead of queuing a second render or job. A key still being processed or
-  reused with different arguments gives a clear error.
-
-- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
-  of the scene, from the active render camera or a named one, returned as an
-  image in about two seconds, so the model can see what it built. It renders
-  into the server's first allowed artifact folder and downloads through
-  `/artifacts`, so it also works when the MCP server runs on another machine.
-
-- MCP tool annotations on every tool (`readOnlyHint`, `destructiveHint`,
-  `idempotentHint`, `openWorldHint`), so clients can auto-approve reads and
-  warn before destructive calls. Four categories (`_annotations.py`): 55
-  read-only, 43 edit, 36 create and 28 destructive tools (deleting, replacing
-  the scene, overwriting files, irreversible conversions, arbitrary
-  DazScript).
-
-- Tool domains for the restricted profiles: `DAZ_MCP_PROFILE=desktop,render`
-  adds just the render tools. Domains: `scene`, `figure`, `camera`, `render`,
-  `animation`, `cinematic`, `materials`, `wardrobe`, `content`, `scripting`.
-  `compact,render` costs about 10k tokens of tool descriptions; `expert`
-  about 65k.
-- `scripts/profile_budget.py` prints each profile's tool-list size, and
-  `tests/test_profile_budget.py` holds the context budgets CI enforces.
-
-- Rigging tools (Bug-Katalog #30, from fork commit 31475bb):
-  `daz_create_child_bone` adds a bone under an existing bone of a figure, and
-  `daz_set_skin_weights` writes dense or sparse per-vertex weights for one or
-  more bones. Both re-normalize the skin binding, without which Studio ignores
-  weights added at runtime.
-- Geometry shell tools (Bug-Katalog #31/#35, from fork commits e8767d2 and
-  b275241), in the new `tools/shell.py`: `daz_create_geometry_shell` (clicks
-  Studio's confirmation dialog through Windows UI Automation by default),
-  `daz_list_geometry_shells`, and `daz_get_shell_visibility` /
-  `daz_set_shell_visibility` to show or hide a shell's face groups, the only
-  per-face-group visibility scripts can reach.
-
-### Changed
 
 - The per-tool reference moved out of the README (which drops from about
   3,750 to 715 lines) into `docs/tools.md`, generated from the registered
@@ -582,13 +583,30 @@ Requires dazpy 2.20.0 or later, for the new primitives these tools use
   a light and a camera; `daz_validate_scene` checks more.
 - **BREAKING:** `daz_submit_job`. It ran the same file job as
   `daz_run_script_job`, which is now the only file-job tool in the compact
-  profile (nine tools). Use `daz_run_script_job(script_file, parameters,
-  report_file)`, or `daz_execute_file_async` in the expert profile. `expert`
-  now lists 168 tools (with `daz_preview` and the rigging and geometry shell
-  tools).
+  profile. Use `daz_run_script_job(script_file, parameters,
+  report_file)`, or `daz_execute_file_async` in the expert profile.
 
 ### Fixed
 
+- Cameras and lights follow the way a subject faces instead of assuming
+  world +Z: `daz_frame_shot`, `daz_apply_camera_angle`,
+  `daz_apply_composition_rule`, `daz_orbit_camera_around` (angle 0 = the
+  target's front), `daz_frame_camera_to_node`, `daz_setup_shot_coverage`,
+  `daz_plan_shot` (`horizontalAngle` now from the subject's front),
+  `daz_create_storyboard`, `daz_create_shot_sequence`, `daz_create_scene`
+  and `daz_apply_lighting_preset` read the subject's world yaw. A figure
+  turned 180 degrees was framed and lit from behind. (9ca)
+- `daz_apply_visual_style` put key and fill behind the subject (angle 0 was
+  its back). They now light the front, with the rim behind. A style hides a
+  `daz_apply_lighting_preset` rig and a preset hides the Style_* lights, so
+  looks no longer pile up (`hiddenLights` in both results).
+  `daz_set_mood_lighting("noir")` returns a `hint` pointing at the visual
+  style, since it only tints. (xdc)
+- `daz_render` without `engine` failed after `daz_preview` with "Async
+  request failed: unknown error": the preview left Render Settings on the
+  viewport engine, with its own output path and size. `daz_preview` now
+  restores them, and a failed request reports DAZ Studio's reason (taken
+  from the result when the status has none). (at7)
 - `daz_render(canvases=...)` could crash DAZ Studio 6 on a later render. Canvas
   definitions have no Qt parent, so the script engine's garbage collector
   freed the ones a script had touched while Render Settings still listed them;
@@ -706,12 +724,6 @@ Requires dazpy 2.20.0 or later, for the new primitives these tools use
 
 Requires dazpy 2.16.0 or later.
 
-- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
-  of the scene, from the active render camera or a named one, returned as an
-  image in about two seconds, so the model can see what it built. It renders
-  into the server's first allowed artifact folder and downloads through
-  `/artifacts`, so it also works when the MCP server runs on another machine.
-
 ### Changed
 
 - `daz_plan_shot`, `daz_create_storyboard`, `daz_create_camera_rig` and
@@ -757,12 +769,6 @@ Requires dazpy 2.15.0 or later.
   `dazpy.shot_library.conversation` / `dialogue_coverage` / `check_plan`;
   returns the cameras, the cut list and any continuity issues.
 
-- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
-  of the scene, from the active render camera or a named one, returned as an
-  image in about two seconds, so the model can see what it built. It renders
-  into the server's first allowed artifact folder and downloads through
-  `/artifacts`, so it also works when the MCP server runs on another machine.
-
 ### Changed
 
 - The camera and shot tools now build their shots with `dazpy.shot_library`
@@ -807,12 +813,6 @@ Requires dazpy 2.15.0 or later.
 ## [0.8.0] - 2026-11-16
 
 First release on PyPI. Run it with `uvx daz-mcp-server`.
-
-- `daz_preview` (compact profile and up): a fast viewport (OpenGL) render
-  of the scene, from the active render camera or a named one, returned as an
-  image in about two seconds, so the model can see what it built. It renders
-  into the server's first allowed artifact folder and downloads through
-  `/artifacts`, so it also works when the MCP server runs on another machine.
 
 ### Changed
 
