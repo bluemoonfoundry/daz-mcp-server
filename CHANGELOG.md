@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Requires dazpy 2.19.0 or later, for `pose_upper_body` (and, from 2.18.0, the
+Requires dazpy 2.21.0 or later, for `pose_upper_body` (and, from 2.18.0, the
 new primitives these tools use: node references, property search, material,
 keyframe and pose helpers, and the dForce fix).
 
