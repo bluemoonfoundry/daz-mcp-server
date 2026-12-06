@@ -155,13 +155,17 @@ async def daz_create_scene(
     def _cameras() -> dict[str, Any]:
         scene = get_scene()
         positions: dict[str, Vec3] = {}
+        facing: dict[str, float] = {}
         missing = []
         for label in chars[:2]:
             try:
-                positions[label] = _shots.subject(scene, label).root
+                subj = _shots.subject(scene, label)
             except NodeNotFoundError:
                 missing.append(label)
-        plan = _scene_camera_plan(scene_type, list(positions), positions)
+                continue
+            positions[label], facing[label] = subj.root, subj.facing
+        plan = _scene_camera_plan(scene_type, list(positions), positions,
+                                  facing.get(next(iter(positions), ""), 0.0))
         shots = [s for s, _, _ in plan]
         cams = sl.apply_coverage(scene, shots, subjects=positions) if shots else {}
         continuity: list[dict[str, Any]] = []
@@ -186,18 +190,21 @@ async def daz_create_scene(
     return result
 
 
-def _scene_camera_plan(scene_type: str, keys: list[str],
-                       positions: dict[str, Vec3]) -> list[tuple[Shot, str, str]]:
-    """``(shot, type, purpose)`` cameras for a ``daz_create_scene`` template."""
+def _scene_camera_plan(scene_type: str, keys: list[str], positions: dict[str, Vec3],
+                       facing: float = 0.0) -> list[tuple[Shot, str, str]]:
+    """``(shot, type, purpose)`` cameras for a ``daz_create_scene`` template;
+    single-subject shots are taken from the front of the first figure, which
+    faces yaw *facing*."""
     if not keys:
         return []
     a = keys[0]
     line = sl.LineOfAction.between(positions, a, keys[1]) if len(keys) >= 2 else None
-    wide = (_shots.size_shot("wide-shot", a, positions), "wide", "Establishing shot")
-    medium = (_shots.size_shot("medium-shot", a, positions), "medium", "Medium framing")
+    wide = (_shots.size_shot("wide-shot", a, positions, facing=facing), "wide", "Establishing shot")
+    medium = (_shots.size_shot("medium-shot", a, positions, facing=facing), "medium", "Medium framing")
     if scene_type == "portrait":
-        return [(_shots.size_shot("close-up", a, positions), "close-up", "Face portrait"),
-                (_shots.size_shot("medium-close-up", a, positions, azimuth=sl.SINGLE_OFFSET_DEG),
+        return [(_shots.size_shot("close-up", a, positions, facing=facing), "close-up", "Face portrait"),
+                (_shots.size_shot("medium-close-up", a, positions, azimuth=sl.SINGLE_OFFSET_DEG,
+                                 facing=facing),
                  "medium-close-up", "Head and shoulders")]
     if line is None:
         return [wide, medium]

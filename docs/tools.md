@@ -1847,7 +1847,7 @@ Cameras and lights: creation, framing, presets, mood and time of day.
 Apply a standard camera angle preset relative to a subject.
 
 Keeps the camera's current direction and distance from the subject (250 cm
-on the subject's +Z side if it is closer than 50 cm) and its lens, and
+in front of the subject if it is closer than 50 cm) and its lens, and
 aims at the subject's eyes (a prop's centre). Built with
 ``dazpy.shot_library``.
 
@@ -1861,7 +1861,7 @@ Args:
         - "dutch-angle"    — Eye level, rolled 15° about the lens axis (unsettling, tense)
         - "overhead"       — Directly above (bird's-eye view)
         - "worms-eye"      — 45° below the eyes looking up
-        - "over-shoulder"  — Behind the subject's shoulder, looking where they face (+Z)
+        - "over-shoulder"  — Behind the subject's shoulder, looking where they face
 
 Returns:
     Dict with camera, subject, angle, camera_position, descriptive note and
@@ -1882,7 +1882,7 @@ Returns:
 Position camera so subject is framed according to a photography composition rule.
 
 The camera keeps its current direction and distance from the subject
-(250 cm on the subject's +Z side if it is closer than 50 cm) and its lens;
+(250 cm in front of the subject if it is closer than 50 cm) and its lens;
 it turns so the subject's eyes (a prop's centre) land on the rule's
 position. Built with ``dazpy.shot_library.compose_aim``.
 
@@ -1942,6 +1942,7 @@ Returns:
             {"label": "Key Light", "type": "DzSpotLight",
              "position": {"x": 150, "y": 180, "z": 150}, "flux": 2000}
         ],
+        "hiddenLights": ["Style_Key"],
         "environment_mode": "Scene Only (3)"
     }
 ```
@@ -2070,7 +2071,7 @@ Frame camera to show a node by positioning at calculated distance.
 
 Positions the camera to frame the specified node in view. Calculates the
 node's bounding box and positions the camera at an appropriate distance
-to show the entire object. Camera is positioned in front (+Z) and aimed
+to show the entire object. Camera is positioned in front of the node and aimed
 at the node's center.
 
 Args:
@@ -2089,7 +2090,7 @@ Returns:
 
 Note:
     - Auto-calculated distance is 2.5x the largest bounding box dimension
-    - Camera is positioned in front of the node (+Z direction)
+    - Camera is positioned in front of the node
     - Camera is aimed at the center of the node's bounding box
     - Useful for automatically framing objects of varying sizes
 ```
@@ -2108,7 +2109,7 @@ Note:
 Frame camera to subject using a standard cinematic shot type.
 
 Fits the shot size to the camera's current lens (``dazpy.shots.Framing``):
-the camera stands in front of the subject (Genesis figures face +Z) at the
+the camera stands in front of the subject (the way it faces) at the
 distance where the size fills the frame height, aimed at the size's
 height on a standing figure. A prop is framed around its centre.
 
@@ -2227,7 +2228,7 @@ Args:
     camera_label: Display label of the camera to position.
     target_label: Display label of the target node to orbit around.
     distance: Distance from target in centimeters (default: 200).
-    angle_horizontal: Horizontal angle in degrees, 0=front/+Z, 90=right/+X (default: 45).
+    angle_horizontal: Horizontal angle in degrees, 0=the target's front, 90=its +X side (default: 45).
     angle_vertical: Vertical angle in degrees, positive=above, negative=below (default: 15).
 
 Returns:
@@ -2239,7 +2240,7 @@ Returns:
 
 Note:
     Angles use spherical coordinates:
-    - Horizontal: 0°=front(+Z), 90°=right(+X), 180°=back(-Z), -90°=left(-X)
+    - Horizontal, from the target's front: 0°=front, 90°=its +X side, 180°=back
     - Vertical: positive=above horizon, negative=below
 
     Camera is automatically aimed at the target's world position after positioning.
@@ -3453,10 +3454,12 @@ Args:
 Returns:
     dict with keys: styleName, description, intensity, subject,
     environmentMode, lights (list of {role, label, flux, angle}),
-    lightingRatios ({key, fill, rim, keyToFill, keyToRim}), suggestions.
+    lightingRatios ({key, fill, rim, keyToFill, keyToRim}), suggestions,
+    hiddenLights.
 
 Notes:
     - Creates lights named Style_Key, Style_Fill, Style_Rim (reuses if existing)
+    - Hides a daz_apply_lighting_preset rig so looks don't pile up
     - Sets environment to mode 3 (Scene Only) automatically
     - keyToFill ratio indicates contrast level: >6 = high contrast, <3 = low contrast
     - Lights use DAZ SpotLight nodes positioned 250 cm from subject
@@ -3947,7 +3950,7 @@ Args:
         ``label``, ``subjectLabel`` (default: a figure at the origin),
         ``partnerLabel`` (two-shot/OTS partner; default nearest figure),
         ``cameraLabel``, ``durationFrames``, ``focalLength`` (mm),
-        ``distance`` (cm), ``angle`` (azimuth, 0 = subject's +Z front),
+        ``distance`` (cm), ``angle`` (azimuth, 0 = the subject's front),
         ``description``, ``action``, ``dialogue``, ``notes``. snake_case
         keys (shot_type, subject, partner, camera, duration, focal_length)
         work too.
@@ -4087,7 +4090,7 @@ Plan a shot for the current scene without changing it.
 
 Reads figure positions and existing cameras/lights, builds the shot with
 ``dazpy.shot_library`` (sized for the shot type's default lens, camera on
-the subject's +Z front side) and returns it with camera, lighting and
+the subject's front) and returns it with camera, lighting and
 character recommendations and copy-pasteable tool calls.
 
 Args:
@@ -4291,7 +4294,7 @@ Create multiple camera angles for cinematic coverage of a subject.
 
 Builds the coverage with ``dazpy.shot_library.subject_coverage``: each
 camera frames the subject at its shot size, fitted to its lens, from the
-front (Genesis figures face +Z). Cameras are labelled with their shot ids.
+front (the way the subject faces). Cameras are labelled with their shot ids.
 
 Args:
     subject_label: Label of subject node (character, prop, etc.)

@@ -44,4 +44,4 @@ through a scene recipe (daz://guide/recipe).
 - Shots come from `dazpy.shot_library`; cameras are labelled with shot ids (`CU_Alice`, `OTS_Bob_over_Alice`).
 - Two-person coverage keeps every camera on one side of the line between the actors so eyelines match across cuts.
 - Shot sizes fit the camera's current lens; set the lens first if it matters.
-- Azimuth 0 is the subject's front (`+Z`, where Genesis figures face); 90 is its `+X` side.
+- Azimuth 0 is the subject's front: the way its root faces (its own `+Z`, so a figure turned 180° is shot and lit from world `-Z`); 90 is its own `+X` side.

@@ -269,10 +269,12 @@ async def daz_apply_visual_style(
     Returns:
         dict with keys: styleName, description, intensity, subject,
         environmentMode, lights (list of {role, label, flux, angle}),
-        lightingRatios ({key, fill, rim, keyToFill, keyToRim}), suggestions.
+        lightingRatios ({key, fill, rim, keyToFill, keyToRim}), suggestions,
+        hiddenLights.
 
     Notes:
         - Creates lights named Style_Key, Style_Fill, Style_Rim (reuses if existing)
+        - Hides a daz_apply_lighting_preset rig so looks don't pile up
         - Sets environment to mode 3 (Scene Only) automatically
         - keyToFill ratio indicates contrast level: >6 = high contrast, <3 = low contrast
         - Lights use DAZ SpotLight nodes positioned 250 cm from subject

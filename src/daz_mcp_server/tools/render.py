@@ -672,6 +672,35 @@ async def daz_encode_frames(
 _PREVIEW_FILE = "daz-mcp-preview.png"
 _preview_folder_cache: dict[str, str] = {}
 
+# The /render endpoint writes its engine, output path and size into Render
+# Settings and leaves them there. A preview is a throwaway, so daz_preview reads
+# these first and writes them back after; otherwise the next render without
+# engine= runs as a viewport ScreenShot and fails (at7), and one without
+# output_path overwrites the preview file.
+_RENDER_SETTINGS_SAVE = """(function(){
+  var mgr = App.getRenderMgr(); var opts = mgr.getRenderOptions();
+  var r = mgr.getActiveRenderer(); var size = opts.imageSize;
+  return {renderType: Number(opts.renderType), renderer: r ? String(r.className()) : null,
+          path: opts.renderImgFilename, toId: Number(opts.renderImgToId),
+          width: size.width, height: size.height};
+})()"""
+
+_RENDER_SETTINGS_RESTORE = """(function(st){
+  var mgr = App.getRenderMgr(); var opts = mgr.getRenderOptions();
+  if (st.renderer) {
+    var r = mgr.findRenderer(st.renderer);
+    if (r) mgr.setActiveRenderer(r);
+  }
+  opts.renderType = st.renderType;
+  opts.renderImgFilename = st.path;
+  opts.renderImgToId = st.toId;
+  if (st.width > 0 && st.height > 0) opts.imageSize = new QSize(st.width, st.height);
+  opts.applyChanges();
+  var pane = MainWindow.getPaneMgr().findPane("DzRenderSettingsPane");
+  if (pane) pane.refresh();
+  return true;
+})(getArguments()[0].state)"""
+
 
 async def _preview_folder() -> str:
     """A folder on the DAZ machine that the server will serve artifacts from.
@@ -716,8 +745,19 @@ async def daz_preview(
                               "engine": "viewport"}
     if camera:
         params["camera"] = camera
-    done = await _render_and_wait(params)
     client = get_async_daz_client()
+    try:
+        saved = (await client.execute(_RENDER_SETTINGS_SAVE)).value
+    except daz_exc.DazError as exc:
+        handle_dazpy_error(exc)
+    try:
+        done = await _render_and_wait(params)
+    finally:
+        if isinstance(saved, dict):
+            try:
+                await client.execute(_RENDER_SETTINGS_RESTORE, {"state": saved})
+            except daz_exc.DazError as exc:
+                handle_dazpy_error(exc)
     try:
         listing = await client.list_artifacts(done["request_id"])
         artifacts = [a for a in listing.get("artifacts") or [] if a.get("available")]
@@ -919,7 +959,7 @@ async def daz_get_request_result(
         if status in _TERMINAL:
             await _restore_pending_cull(request_id)
         if status == "failed":
-            raise ToolError(f"Async request failed: {data.get('error', 'unknown error')}")
+            raise ToolError(f"Async request failed: {data.get('error') or 'DAZ Studio gave no reason'}")
         if status in _TERMINAL:
             return data
         if reporter is None or time.monotonic() >= deadline:
@@ -1050,6 +1090,21 @@ async def daz_set_render_quality(preset: str) -> dict[str, Any]:
 _FIRST_POLL_SECONDS = 0.1
 
 
+async def _failure_reason(request_id: str, status: dict[str, Any]) -> str:
+    """Why a request failed: the status's error, else the result's.
+
+    DazScriptServer 2.20.0 leaves ``error`` out of a failed request's status
+    and sends it only with the result (at7).
+    """
+    if status.get("error"):
+        return str(status["error"])
+    try:
+        result = await get_async_daz_client().get_request_result(request_id)
+    except daz_exc.DazError:
+        result = {}
+    return str(result.get("error") or "DAZ Studio gave no reason")
+
+
 async def daz_wait_for_request(
     request_id: str,
     poll_interval_seconds: float = 5.0,
@@ -1092,7 +1147,7 @@ async def daz_wait_for_request(
         if state in ("failed", "cancelled"):
             await _restore_pending_cull(request_id)
         if state == "failed":
-            raise ToolError(f"Async request failed: {status.get('error', 'unknown error')}")
+            raise ToolError(f"Async request failed: {await _failure_reason(request_id, status)}")
         if state == "cancelled":
             return status
 
