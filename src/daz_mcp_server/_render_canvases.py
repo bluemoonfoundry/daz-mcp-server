@@ -22,7 +22,9 @@ CANVAS_TYPES = {t.lower(): t for t in (
 # getCanvasDefinition(i) then reads null, and findCanvasDefinition() or
 # clearCanvasDefinitions() crash Studio in QV4::QObjectWrapper::wrap
 # (confirmed live on 6.26, dhu.26). So every canvas a script touches is pinned
-# in globalThis.__dazCanvasPins, the list dazpy, daz-ts and the plugin's
+# in __dazCanvasPins on the script engine's global object (Studio 4's QtScript
+# has no globalThis, so it is reached with (function(){ return this; })()), the
+# list dazpy, daz-ts and the plugin's
 # /render script share in the one persistent script engine (dhu.27); a list
 # that already holds a dead entry is reported, never searched; and removal
 # walks the list by index instead of calling findCanvasDefinition.
@@ -30,7 +32,8 @@ _CANVAS_PRELUDE = """
   var objs = App.getRenderMgr().getRenderElementObjects(), h = null;
   for (var i = 0; i < objs.length; i++)
     if (objs[i] && objs[i].className() == "DzIrayPropertyHolder") { h = objs[i]; break; }
-  var pins = globalThis.__dazCanvasPins || (globalThis.__dazCanvasPins = []);
+  var g = (function() { return this; })();
+  var pins = g.__dazCanvasPins || (g.__dazCanvasPins = []);
   function pin(c) { if (c && pins.indexOf(c) < 0) pins.push(c); return c; }
   function walk() {
     var list = {byName: {}, dead: 0, count: h.getNumCanvasDefinitions()};
@@ -41,7 +44,10 @@ _CANVAS_PRELUDE = """
     return list;
   }
   function unpinDeleted() {
-    globalThis.__dazCanvasPins = pins.filter(function(p) { return p && p.name !== undefined; });
+    // A deleted canvas reads name undefined on Studio 6; Studio 4 throws.
+    g.__dazCanvasPins = pins.filter(function(p) {
+      try { return p && p.name !== undefined; } catch (e) { return false; }
+    });
   }
 """
 
