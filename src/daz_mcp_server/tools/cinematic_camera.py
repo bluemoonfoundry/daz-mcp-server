@@ -141,16 +141,18 @@ async def daz_create_shot_sequence(
         scene = get_scene()
         if characters:
             names = characters[:2] if sequence_type == "shot-reverse-shot" else characters[:1]
-            positions = {n: _shots.subject(scene, n).root for n in names}
+            subjects = {n: _shots.subject(scene, n) for n in names}
+            positions = {n: s.root for n, s in subjects.items()}
             key = characters[0]
+            facing = subjects[key].facing
         else:
-            key, positions = "origin", {"origin": Vec3(0.0, 0.0, 0.0)}
+            key, positions, facing = "origin", {"origin": Vec3(0.0, 0.0, 0.0)}, 0.0
         end = duration - 1
         continuity: list[dict[str, Any]] = []
         if sequence_type == "establishing-medium-closeup":
             third = duration // 3
             ranges = [(0, third - 1), (third, 2 * third - 1), (2 * third, end)]
-            shots = [replace(s, frame_range=r) for s, r in
+            shots = [replace(_shots.turn(s, facing), frame_range=r) for s, r in
                      zip(sl.subject_coverage(key, preset="standard").all_shots(), ranges)]
         elif sequence_type == "shot-reverse-shot":
             line = sl.LineOfAction.between(positions, characters[0], characters[1], side)
@@ -158,9 +160,11 @@ async def daz_create_shot_sequence(
             shots = list(sl.shot_reverse_shot(line, frame_ranges=((0, half - 1), (half, end))))
             continuity = _shots.issues(sl.check_axis(shots, line, positions))
         elif sequence_type == "orbit":
-            shots = [sl.arc(key, start=0, end=end, radius=250.0, step_deg=15.0, positions=positions)]
+            shots = [sl.arc(key, start=0, end=end, radius=250.0, step_deg=15.0, positions=positions,
+                            start_azimuth_deg=facing, end_azimuth_deg=facing + 360.0)]
         else:
-            shots = [sl.push_in(positions, key, start=0, end=end, from_size="wide", to_size="close_up")]
+            shots = [sl.push_in(positions, key, start=0, end=end, from_size="wide",
+                                to_size="close_up", azimuth_deg=facing)]
         cams = sl.apply_coverage(scene, shots, subjects=positions)
         return {
             "cameras": [_shots.shot_summary(s, label, positions) for s, label in zip(shots, cams)],
@@ -381,7 +385,7 @@ async def daz_setup_shot_coverage(
 
     Builds the coverage with ``dazpy.shot_library.subject_coverage``: each
     camera frames the subject at its shot size, fitted to its lens, from the
-    front (Genesis figures face +Z). Cameras are labelled with their shot ids.
+    front (the way the subject faces). Cameras are labelled with their shot ids.
 
     Args:
         subject_label: Label of subject node (character, prop, etc.)
@@ -415,7 +419,8 @@ async def daz_setup_shot_coverage(
         scene = get_scene()
         subj = _shots.subject(scene, subject_label)
         positions = {subject_label: subj.root}
-        shots = list(sl.subject_coverage(subject_label, preset=coverage_type).all_shots())
+        shots = [_shots.turn(s, subj.facing)
+                 for s in sl.subject_coverage(subject_label, preset=coverage_type).all_shots()]
         if camera_height is not None:
             shots = [replace(s, camera=replace(s.camera, anchor_cm=camera_height)) for s in shots]
         cams = sl.apply_coverage(scene, shots, subjects=positions)
@@ -715,7 +720,7 @@ async def daz_plan_shot(
 
     Reads figure positions and existing cameras/lights, builds the shot with
     ``dazpy.shot_library`` (sized for the shot type's default lens, camera on
-    the subject's +Z front side) and returns it with camera, lighting and
+    the subject's front) and returns it with camera, lighting and
     character recommendations and copy-pasteable tool calls.
 
     Args:
@@ -762,21 +767,23 @@ async def daz_plan_shot(
             subj = _shots.subject(scene, subject_label)
             key = subject_label
             positions[key] = subj.root
+            facing = subj.facing
         else:
-            key = "origin"
+            key, facing = "origin", 0.0
             positions[key] = Vec3(0.0, 0.0, 0.0)
         partner = _shots.nearest(positions, key) if shot_type in _shots.PAIR_TYPES else None
         screen_x, elevation, comp_note = _PLAN_COMPOSITION[composition_rule]
         composition = {sl.THIRD_X: "right_third", -sl.THIRD_X: "left_third"}.get(screen_x, "center")
         shot = _shots.size_shot(shot_type, key, positions, partner=partner, elevation=elevation,
-                                composition=composition)
+                                composition=composition, facing=facing)
         position, aim = _shots.pose(shot, positions)
         if screen_x == sl.GOLDEN_X and shot_type not in _shots.PAIR_TYPES:
             aim = sl.compose_aim(position, aim, screen_x, shot.lens.focal_length)
             shot = Shot(id=shot.id, lens=shot.lens,
                         camera=Placement(position=position, look_at=aim))
         root = positions[key]
-        azimuth, horizontal = _shots.horizontal_view(position, root, minimum=1.0)
+        azimuth, horizontal = _shots.horizontal_view(position, root, minimum=1.0, facing=facing)
+        azimuth = _shots.relative_angle(azimuth, facing)
         vertical = math.degrees(math.atan2(position.y - aim.y, max(horizontal, 1e-6)))
         light = _PLAN_MOODS[mood]
         key_flux = light["keyFlux"]
@@ -805,7 +812,7 @@ async def daz_plan_shot(
                           "Offset subjects horizontally so the background face is clear"]
         else:
             char_steps = ["Position subject at the desired world position",
-                          "Genesis figures face +Z; the camera stands on that side at angle 0"]
+                          "Angle 0 is the subject's front (the way its root faces)"]
         tools: list[str] = []
         if subject_label and shot_type in _shots.SHOT_TYPES:
             tools.append(f'daz_frame_shot("{cam_name}", "{subject_label}", "{shot_type}")')
@@ -886,7 +893,7 @@ async def daz_create_storyboard(
             ``label``, ``subjectLabel`` (default: a figure at the origin),
             ``partnerLabel`` (two-shot/OTS partner; default nearest figure),
             ``cameraLabel``, ``durationFrames``, ``focalLength`` (mm),
-            ``distance`` (cm), ``angle`` (azimuth, 0 = subject's +Z front),
+            ``distance`` (cm), ``angle`` (azimuth, 0 = the subject's front),
             ``description``, ``action``, ``dialogue``, ``notes``. snake_case
             keys (shot_type, subject, partner, camera, duration, focal_length)
             work too.
@@ -929,12 +936,15 @@ async def daz_create_storyboard(
         scene = get_scene()
         figures: dict[str, Vec3] | None = None
         positions: dict[str, Vec3] = {}
+        facings: dict[str, float] = {}
         built: list[tuple[Shot, str, dict[str, Any]]] = []
         frame = start_frame
         for i, spec in enumerate(specs, start=1):
             st, subj_label = spec["shotType"], spec.get("subjectLabel")
             if subj_label:
-                positions.setdefault(subj_label, _shots.subject(scene, subj_label).root)
+                if subj_label not in facings:  # a partner earlier has a position only
+                    subj = _shots.subject(scene, subj_label)
+                    positions[subj_label], facings[subj_label] = subj.root, subj.facing
                 key = subj_label
             else:
                 key = "origin"
@@ -956,6 +966,7 @@ async def daz_create_storyboard(
             shot = _shots.size_shot(
                 st, key, positions, partner=partner, focal_length=spec.get("focalLength"),
                 distance=spec.get("distance"), azimuth=float(spec.get("angle") or 0.0),
+                facing=facings.get(key, 0.0),
                 shot_id=sl.shot_name(
                     size, f"{subj_label}-{partner}" if st == "two-shot" and partner else subj_label,
                     over=partner if st == "over-shoulder" else None, index=i),

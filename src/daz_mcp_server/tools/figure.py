@@ -5,6 +5,7 @@ pose file save/load via dazpy, and rigging (child bones, skin weights).
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -33,11 +34,48 @@ _LOOK_CHAINS: dict[str, list[tuple[str, float]]] = {
 }
 
 
-def _look(skel: Any, point: tuple[float, float, float], mode: str) -> dict[str, Any]:
+def _body_share(chain: list[tuple[str, float]]) -> float:
+    """Share of the turn the non-eye bones of *chain* take together (before limits)."""
+    rest = 1.0
+    for role, weight in chain:
+        if (role, weight) not in _EYES:
+            rest *= 1.0 - weight
+    return 1.0 - rest
+
+
+def _weighted_chain(chain: list[tuple[str, float]],
+                    head_weight: float | None) -> list[tuple[str, float]]:
+    """Rescale the non-eye weights so together they take *head_weight* of the turn.
+
+    Each weight w becomes 1 - (1 - w)**k, with one k for the whole chain, so the
+    bones keep their order of involvement; the eyes still finish the aim.
+    """
+    if head_weight is None:
+        return chain
+    default = _body_share(chain)
+    target = min(head_weight, 0.999)
+    k = math.log(1.0 - target) / math.log(1.0 - default) if default > 0 else 0.0
+    return [(role, w if (role, w) in _EYES else 1.0 - (1.0 - w) ** k)
+            for role, w in chain]
+
+
+def _check_head_weight(head_weight: float | None, mode: str) -> None:
+    if head_weight is None:
+        return
+    if not 0.0 <= head_weight <= 1.0:
+        raise ToolError(f"head_weight must be between 0 and 1; got {head_weight}")
+    if mode == "eyes":
+        raise ToolError("head_weight needs a mode that turns the head (head, neck, "
+                        "torso or full); mode 'eyes' turns only the eyes")
+
+
+def _look(skel: Any, point: tuple[float, float, float], mode: str,
+          head_weight: float | None = None) -> dict[str, Any]:
     """Aim *skel*'s look chain for *mode* at *point*; returns the common result keys."""
     names = set(skel.bone_names())
+    roles = _weighted_chain(_LOOK_CHAINS[mode], head_weight)
     chain = [(bone, w) for bone, w in
-             ((resolve_bone(role, names), w) for role, w in _LOOK_CHAINS[mode]) if bone]
+             ((resolve_bone(role, names), w) for role, w in roles) if bone]
     result = skel.look_at(point, chain)
     return {
         "rotatedBones": [a.bone for a in result.applied],
@@ -87,6 +125,7 @@ async def daz_look_at_point(
     target_y: float,
     target_z: float,
     mode: str = "head",
+    head_weight: float | None = None,
 ) -> dict[str, Any]:
     """Make character look at a world-space point with configurable body involvement.
 
@@ -106,6 +145,8 @@ async def daz_look_at_point(
               - "neck": Eyes + head + neck
               - "torso": Eyes + head + neck + chest
               - "full": Complete body rotation including hip
+        head_weight: Optional 0-1 share of the turn taken by head/neck/body,
+              eyes doing the rest (0 = eyes only, 1 = head faces the target).
 
     Returns:
       - success: true on success
@@ -116,10 +157,11 @@ async def daz_look_at_point(
         its joint limits
     """
     _check_mode(mode)
+    _check_head_weight(head_weight, mode)
 
     def _run() -> dict[str, Any]:
         skel = get_scene().resolve_node(character_label)
-        out = _look(skel, (target_x, target_y, target_z), mode)
+        out = _look(skel, (target_x, target_y, target_z), mode, head_weight)
         return {"success": True, "character": skel.describe().label, "mode": mode, **out}
 
     return await run_tool(_run)
@@ -130,6 +172,7 @@ async def daz_look_at_character(
     source_label: str,
     target_label: str,
     mode: str = "head",
+    head_weight: float | None = None,
 ) -> dict[str, Any]:
     """Make one character look at another character's face.
 
@@ -145,6 +188,8 @@ async def daz_look_at_character(
               - "neck": Eyes + head + neck
               - "torso": Eyes + head + neck + chest
               - "full": Complete body rotation including hip
+        head_weight: Optional 0-1 share of the turn taken by head/neck/body,
+              eyes doing the rest (0 = eyes only, 1 = head faces the target).
 
     Returns:
       - success: true on success
@@ -157,12 +202,13 @@ async def daz_look_at_character(
         its joint limits
     """
     _check_mode(mode)
+    _check_head_weight(head_weight, mode)
 
     def _run() -> dict[str, Any]:
         scene = get_scene()
         skel = scene.resolve_node(source_label)
         point = _gaze_target(scene, target_label)
-        out = _look(skel, point, mode)
+        out = _look(skel, point, mode, head_weight)
         return {"success": True, "source": skel.describe().label, "target": target_label,
                 "mode": mode, "targetPosition": dict(zip("xyz", point)), **out}
 
@@ -262,6 +308,80 @@ async def daz_interactive_pose(
     from .. import _cinematic_staging  # pylint: disable=import-outside-toplevel
     return await run_tool(lambda: _cinematic_staging.interactive_pose(
         char1_label, char2_label, interaction_type, distance))
+
+
+@mcp.tool(annotations=EDIT)
+async def daz_sit_on(
+    character_label: str,
+    prop_label: str,
+    footprint: list[float] | None = None,
+    turn: bool = True,
+    seat: int | None = None,
+    near: list[float] | None = None,
+    max_gap: float = 2.0,
+    max_penetration: float = 1.0,
+    include_clothing: bool = False,
+    drape_dforce: bool = False,
+) -> dict[str, Any]:
+    """Seat a figure already in a sitting pose on a chair, sofa or bed prop.
+
+    Finds the seat from the prop's geometry (a chair's backrest is not the
+    seat), turns the figure away from the backrest, puts its pelvis on the
+    surface and measures the fit. Moves and turns only: load a sitting pose
+    first. Sofas, benches and bed sides split into seats at cushion seams (or
+    every 55 cm); default is the seat nearest the middle.
+
+    Args:
+        character_label: Label of the figure.
+        prop_label: Label or name of the chair, sofa, bed or other support.
+        footprint: Optional [min_x, min_z, max_x, max_z] (world cm) to search.
+        turn: False keeps the figure's facing (default True).
+        seat: Seat index from the seated figure's left (0); -1 is its rightmost.
+        near: [x, z] world cm: sit in the seat nearest this point. Not with seat.
+        max_gap: Fit limit (cm) between buttocks and seat (default 2).
+        max_penetration: Fit limit (cm) for sinking into the seat (default 1).
+        include_clothing: Also check the visible clothing, shoes and hair the
+            figure wears for sinking into the seat or the arm rests/backrest
+            (default False; fitted clothes stay within the limit, a thick
+            coat, skirt or gown may not). Slower on heavy outfits; long hair
+            through a backrest counts as an obstacle.
+        drape_dforce: Then simulate its dForce clothing so a skirt rests on
+            the seat (lowered over frames 0-30, other figures' dForce items
+            frozen) and check it as include_clothing. Slow; leaves the
+            timeline on frame 30, which shows the drape.
+
+    Returns: success, passed (fit within limits), seat_point [x,y,z],
+    yaw_degrees, against_back, seat {index, count}, fit_check {pelvis_gap,
+    penetration, ..., clothing_checked, penetrating_node and obstacle_node
+    (the worst figure or item)}, surface, plans (facings tried, best first),
+    interaction, drape ({simulated, items, held, frame} or null), warnings.
+    """
+    if seat is not None and near is not None:
+        raise ToolError("pass seat or near, not both")
+    if near is not None and len(near) != 2:
+        raise ToolError(f"near must be [x, z]; got {len(near)} numbers")
+    near_point = (float(near[0]), float(near[1])) if near is not None else None
+    if footprint is not None:
+        if len(footprint) != 4:
+            raise ToolError("footprint must be [min_x, min_z, max_x, max_z]; "
+                            f"got {len(footprint)} numbers")
+        min_x, min_z, max_x, max_z = (float(v) for v in footprint)
+        if min_x >= max_x or min_z >= max_z:
+            raise ToolError("footprint must be [min_x, min_z, max_x, max_z] with min < max; "
+                            f"got {footprint}")
+        bounds: tuple[float, float, float, float] | None = (min_x, min_z, max_x, max_z)
+    else:
+        bounds = None
+
+    def _run() -> dict[str, Any]:
+        from dazpy import seat as dz_seat  # pylint: disable=import-outside-toplevel
+        result = dz_seat.sit_on(get_scene(), character_label, prop_label, footprint=bounds,
+                             turn=turn, seat=seat, near=near_point,
+                             max_gap=max_gap, max_penetration=max_penetration,
+                             include_clothing=include_clothing, drape_dforce=drape_dforce)
+        return {"success": True, "passed": result.passed, **result.to_dict()}
+
+    return await run_tool(_run)
 
 
 # ---------------------------------------------------------------------------

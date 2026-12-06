@@ -22,7 +22,56 @@ import httpx
 from dazpy import DazClient, DazScene
 from dazpy.aio import AsyncDazClient
 
+from ._session_stats import note_daz_timing
+
 _T = TypeVar("_T")
+
+
+# ---------------------------------------------------------------------------
+# Timed clients: report each result's queue_wait_ms/exec_ms to the session stats
+# ---------------------------------------------------------------------------
+
+class TimedDazClient(DazClient):
+    """``DazClient`` that adds each result's server timings to the running tool call.
+
+    Covers the calls that return a finished script result: ``execute``,
+    ``execute_file``, ``execute_registered`` and ``get_request_result`` (the
+    scene API and ``execute_long`` go through these). See
+    ``_session_stats.note_daz_timing``.
+    """
+
+    def execute(self, *args: Any, **kwargs: Any):
+        return _noted(super().execute(*args, **kwargs))
+
+    def execute_file(self, *args: Any, **kwargs: Any):
+        return _noted(super().execute_file(*args, **kwargs))
+
+    def execute_registered(self, *args: Any, **kwargs: Any):
+        return _noted(super().execute_registered(*args, **kwargs))
+
+    def get_request_result(self, *args: Any, **kwargs: Any):
+        return _noted(super().get_request_result(*args, **kwargs))
+
+
+class TimedAsyncDazClient(AsyncDazClient):
+    """``AsyncDazClient`` counterpart of ``TimedDazClient``."""
+
+    async def execute(self, *args: Any, **kwargs: Any):
+        return _noted(await super().execute(*args, **kwargs))
+
+    async def execute_file(self, *args: Any, **kwargs: Any):
+        return _noted(await super().execute_file(*args, **kwargs))
+
+    async def execute_registered(self, *args: Any, **kwargs: Any):
+        return _noted(await super().execute_registered(*args, **kwargs))
+
+    async def get_request_result(self, *args: Any, **kwargs: Any):
+        return _noted(await super().get_request_result(*args, **kwargs))
+
+
+def _noted(result: _T) -> _T:
+    note_daz_timing(result)
+    return result
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -119,7 +168,7 @@ def get_daz_client() -> DazClient:
     global _daz_client  # pylint: disable=global-statement
     with _dazpy_lock:
         if _daz_client is None:
-            _daz_client = DazClient(**daz_client_options())
+            _daz_client = TimedDazClient(**daz_client_options())
         return _daz_client
 
 

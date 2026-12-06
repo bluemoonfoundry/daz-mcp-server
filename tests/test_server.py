@@ -130,25 +130,30 @@ async def test_daz_status_ok(mock_daz):
     # A server as new as the installed dazpy (an older one triggers its
     # ServerVersionWarning; dazpy's own tests cover that warning).
     import dazpy
-    mock_daz.get("/status").mock(
+    mock_daz.get("/status").mock(  # dazpy's version check
         return_value=httpx.Response(200, json={"running": True, "version": dazpy.__version__})
     )
+    mock_daz.get("/health").mock(return_value=httpx.Response(200, json={
+        "running": True, "version": dazpy.__version__, "main_thread_state": "ready"}))
     mock_daz.get("/capabilities").mock(  # an older plugin without the route
         return_value=httpx.Response(404, json={"success": False, "error": "Not found"}))
     result = await daz_status()
     assert result["running"] is True
     assert result["version"] == dazpy.__version__
     assert result["capabilities"] is None
+    assert result["main_thread_state"] == "ready"
 
 
 async def test_daz_status_connect_error(mock_daz):
     mock_daz.get("/status").mock(side_effect=httpx.ConnectError("refused"))
+    mock_daz.get("/health").mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(ToolError, match="DAZ Studio is running"):
         await daz_status()
 
 
 async def test_daz_status_unauthorized(mock_daz):
     mock_daz.get("/status").mock(return_value=httpx.Response(401))
+    mock_daz.get("/health").mock(return_value=httpx.Response(401))
     with pytest.raises(ToolError, match="Authentication failed"):
         await daz_status()
 
@@ -927,6 +932,7 @@ async def test_daz_preview_renders_viewport_and_returns_the_image(mock_daz, mock
                        "available": True, "size": 4, "content_type": "image/png",
                        "filename": "daz-mcp-preview.png"}]}))
     mock_daz.get("/artifacts/rnd-p/0").mock(return_value=httpx.Response(200, content=b"PNG!"))
+    mock_daz.post("/execute").mock(return_value=_ok(None))  # Render Settings save/restore
     image, text = await daz_preview(camera="Cam A", width=320, height=200)
     assert bodies[0]["engine"] == "viewport"
     assert bodies[0]["output_path"] == "C:/Temp/daz-mcp-preview.png"
@@ -934,6 +940,50 @@ async def test_daz_preview_renders_viewport_and_returns_the_image(mock_daz, mock
     assert base64.b64decode(image.data) == b"PNG!" and image.mimeType == "image/png"
     assert "Cam A" in text.text
     mock_scene.set_viewport_camera.assert_called_once_with("Perspective View")
+
+
+def _mock_preview_render(mock_daz, request_id="rnd-p", status="completed"):
+    mock_daz.get("/capabilities").mock(return_value=httpx.Response(200, json={
+        "security": {"artifact_roots": ["C:/Temp"]}}))
+    mock_daz.post("/render").mock(return_value=_async_submitted(request_id))
+    mock_daz.get(f"/requests/{request_id}/status").mock(
+        return_value=_status_response(request_id, status))
+    mock_daz.get(f"/requests/{request_id}/result").mock(return_value=_result_response(
+        request_id, status=status, error="viewport broke" if status == "failed" else ""))
+    mock_daz.get(f"/artifacts/{request_id}").mock(return_value=httpx.Response(200, json={
+        "success": True, "request_id": request_id, "status": "completed", "count": 1,
+        "artifacts": [{"artifact_id": "0", "path": "C:/Temp/daz-mcp-preview.png", "url": "",
+                       "available": True, "size": 4, "content_type": "image/png",
+                       "filename": "daz-mcp-preview.png"}]}))
+    mock_daz.get(f"/artifacts/{request_id}/0").mock(
+        return_value=httpx.Response(200, content=b"PNG!"))
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+async def test_daz_preview_restores_render_settings(mock_daz, mock_scene, status):
+    """at7: the viewport preview left Render Settings on ScreenShot, with its own
+    path and size, so the next render without engine= failed."""
+    import json as _json
+    from daz_mcp_server.tools import render as render_mod
+    render_mod._preview_folder_cache.clear()
+    _scene_with_cameras(mock_scene)
+    saved = {"renderType": 2, "renderer": "DzIrayRenderer", "path": "C:/r/shot.png",
+             "toId": 2, "width": 1920, "height": 1080}
+    scripts = []
+
+    def execute(request):
+        scripts.append(_json.loads(request.content))
+        return _ok(saved if len(scripts) == 1 else True)
+
+    mock_daz.post("/execute").mock(side_effect=execute)
+    _mock_preview_render(mock_daz, status=status)
+    if status == "failed":
+        with pytest.raises(ToolError, match="viewport broke"):
+            await daz_preview()
+    else:
+        await daz_preview()
+    assert len(scripts) == 2
+    assert scripts[1]["args"] == {"state": saved}
 
 
 @pytest.mark.parametrize("size", [{"width": 8}, {"height": 4096}])
@@ -991,8 +1041,19 @@ async def test_daz_wait_for_request_failed(mock_daz):
     mock_daz.get("/requests/render-abc/status").mock(
         return_value=_status_response("render-abc", "failed")
     )
+    mock_daz.get("/requests/render-abc/result").mock(
+        return_value=_result_response("render-abc", status="failed"))
     with pytest.raises(ToolError, match="failed"):
         await daz_wait_for_request("render-abc", poll_interval_seconds=0.0)
+
+
+async def test_daz_wait_for_request_failed_reports_the_result_error(mock_daz):
+    """at7: plugin 2.20.0 sends no error with a failed status, only with the result."""
+    mock_daz.get("/requests/rnd-f/status").mock(return_value=_status_response("rnd-f", "failed"))
+    mock_daz.get("/requests/rnd-f/result").mock(return_value=_result_response(
+        "rnd-f", status="failed", error="Line 95: iray_samples requires an Iray render"))
+    with pytest.raises(ToolError, match="iray_samples requires an Iray render"):
+        await daz_wait_for_request("rnd-f", poll_interval_seconds=0.0)
 
 
 async def test_daz_wait_for_request_cancelled(mock_daz):
@@ -1384,7 +1445,7 @@ async def test_daz_execute_timeout_says_studio_may_still_be_busy(mock_daz):
     message = str(info.value)
     assert "may still be running" in message
     assert "Don't retry" in message
-    assert "script_running_ms" in message
+    assert "main_thread_state" in message
 
 
 async def test_daz_execute_busy_passes_the_server_reason_through(mock_daz):

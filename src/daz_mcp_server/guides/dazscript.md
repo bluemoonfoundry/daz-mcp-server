@@ -466,3 +466,76 @@ win32gui.SendMessage(dialog_hwnd, win32con.WM_COMMAND, win32api.MAKELONG(1, 0), 
 # DAZ finishes writing the file a moment AFTER the dialog visually closes — poll
 # path.exists() briefly rather than checking once immediately after Accept.
 ```
+
+### Point-at and locked rotations — confirmed live (6.26; 4.24 not probed)
+`node.setPointAtTarget(target)` + `setPointAtStrength(1)` writes the aim **into the node's own
+X/Y/Z rotation values**. It cannot be limited to yaw, so it cannot turn crowd cards
+(billboards) around the vertical axis only:
+
+```javascript
+card.getXRotControl().lock(true);  card.getZRotControl().lock(true);
+card.setPointAtTarget(cam);   // IGNORES the locks: X and Z still change (31.8°, -60.3°)
+
+[card.getXRotControl(), card.getZRotControl()].forEach(function(p){
+    p.setIsClamped(true); p.setMinMax(0, 0); });
+card.setPointAtTarget(cam);   // stays upright, but the yaw is WRONG: 17.7° where the
+                              // horizontal bearing is 61°; 25.4° where it is -9.5°
+```
+
+Also found:
+- Which axis it aims depends on the node: a camera aims -Z, a `Geometry.createPrimitive()`
+  plane aims +Y (its normal).
+- A node built in script (`new DzNode()`, bare or with a `DzFacetMesh` object) did not react
+  to point-at at all, even though `getPointAtTarget()` and the Point At control were set.
+- Re-evaluate after changing the target with a time nudge
+  (`Scene.setTime(t + Scene.getTimeStep()); Scene.setTime(t)`) before reading `getWSRot()`.
+
+**Decision (dhu.8):** no `cylindrical_realtime` mode. Turn crowd cards with a batch pass that
+sets only `YRotate` to the horizontal bearing to the camera (`dazpy.crowd` clamped yaw), and
+re-run it after the camera moves.
+
+### Creating many nodes in one script — confirmed live (6.26; 4.24 not probed)
+Studio is single-threaded, so the viewport does not redraw while a script runs.
+`beginViewportRedrawLock()` / `dropViewportRedrawLock()` and `beginUndo()` / `acceptUndo()`
+exist as globals but change nothing measurable for 50 quad-mesh nodes (`DzNode` +
+`DzFacetMesh` + `Scene.addNode`, position and `YRotate` set). Median of 3 runs in a
+651-node scene:
+
+| Wrapper | Build 50 | Remove 50 | Next request after the script |
+|---|---|---|---|
+| none | 28 ms | 6 ms | 23 ms |
+| redraw lock | 29 ms | 7 ms | 23 ms |
+| `beginUndo` / `acceptUndo` | 29 ms | 6 ms | 22 ms |
+| both | 29 ms | 6 ms | 23 ms |
+
+`Scene.setUpdatesEnabled` does not exist. Nodes added with `Scene.addNode` from a script
+**leave no undo item**, even inside `beginUndo()` / `acceptUndo()` (the undo stack count and
+caption did not change), so `daz_undo` cannot take a crowd back out. Remove crowd nodes
+explicitly, for example by keeping them under one group node.
+
+### Meshes, Iray Uber materials and level cameras from script — confirmed live (4.24; 6.26 not probed)
+```javascript
+// A quad mesh node with UVs (no primitive dialog, pivot wherever you put the vertices):
+var mesh = new DzFacetMesh(); mesh.beginEdit();
+mesh.addVertex(-30, 0, 0); mesh.addVertex(30, 0, 0); mesh.addVertex(30, 180, 0); mesh.addVertex(-30, 180, 0);
+var uv = new DzUVSet(); uv.setLabel("Default UVs");          // DzUVSet has no setName()
+uv.appendPnt2Vec(new DzVec3(0,0,0)); /* ... one per vertex */ mesh.addUVSet(uv); mesh.applyUVSet(uv);
+mesh.createMaterialGroup("Card"); mesh.activateMaterial("Card");
+mesh.addFacet([0,1,2,3], [0,1,2,3]); mesh.finishEdit();
+var shape = new DzFacetShape(); shape.setFacetMesh(mesh);
+var mat = new DzUberIrayMaterial();   // a genuine Iray Uber surface, no shader-preset dialog
+mat.setName("Card"); shape.addMaterial(mat);   // or shape.replaceMaterial(old, mat) on existing geometry
+var obj = new DzObject(); obj.addShape(shape);
+var node = new DzNode(); node.setObject(obj); Scene.addNode(node);
+```
+`Geometry.createPrimitive(settings)` (settings from `Geometry.getDefaultPrimitiveOptions(Geometry.Plane, s)`)
+makes a centred plane in YZ (`PrimaryAxis` 0/1) or XZ (2) only, with a `DzDefaultMaterial`.
+
+**`aimAt()` gimbal-locks for a level camera on the ±X side**: from `(992, 89, 0)` aiming at
+`(0, 89, 0)` it sets rotations `(89.99, 90, -89.99)` and the camera looks *away* (+X). For a level
+camera set `XRotate = ZRotate = 0` and `YRotate` = the azimuth (a camera looks down -Z at 0).
+
+**Iray canvases through `POST /render`**: with a non-Beauty canvas defined (Depth, Normal, ...),
+the main output file is the *last canvas touched* (Depth clipped to 8 bits), not the beauty pass.
+Add a `Beauty` canvas last and set the holder's `Active Canvas` to it (`daz_render(canvases=...)`
+does this and restores the settings after).

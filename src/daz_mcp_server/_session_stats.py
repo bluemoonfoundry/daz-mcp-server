@@ -7,6 +7,7 @@ server restarts.
 """
 from __future__ import annotations
 
+import contextvars
 import re
 import threading
 import time
@@ -25,8 +26,16 @@ _MAX_INTERVALS = 20000
 _lock = threading.Lock()
 _stats: dict[str, dict[str, float]] = {}
 _last_error: dict[str, Any] | None = None  # pylint: disable=invalid-name
-# (tool, start, end, error) per call, perf_counter seconds, in completion order.
-_calls: list[tuple[str, float, float, bool]] = []
+# (tool, start, end, error, response_bytes, daz_timing) per call, perf_counter
+# seconds, in completion order. response_bytes is None when the size wasn't
+# measured; daz_timing is None when no DazScriptServer result carried timings.
+_calls: list[tuple[str, float, float, bool, int | None, dict[str, int] | None]] = []
+_TIMING_KEYS = ("queue_wait_ms", "exec_ms")
+# The running tool call's summed DazScriptServer timings, set by the middleware.
+# asyncio.to_thread copies the context, so run_dazpy's worker threads add to the
+# same dict.
+_current_timing: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "daz_timing", default=None)
 _started_at: str | None = None  # pylint: disable=invalid-name
 
 
@@ -80,15 +89,37 @@ def _summarize_args(arguments: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
+def note_daz_timing(result: Any) -> None:
+    """Add a DazScriptServer result's ``queue_wait_ms``/``exec_ms`` to the running call.
+
+    *result* is a dazpy ``ExecutionResult``/``RenderResult`` or a result dict.
+    Fields an older server leaves out (None) are skipped; outside a tool call
+    this does nothing.
+    """
+    acc = _current_timing.get()
+    if acc is None:
+        return
+    for key in _TIMING_KEYS:
+        value = result.get(key) if isinstance(result, dict) else getattr(result, key, None)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            with _lock:
+                acc[key] = acc.get(key, 0) + int(value)
+
+
 def record_call(tool: str, duration_ms: float, error: BaseException | None,
                 arguments: dict[str, Any] | None = None,
-                start: float | None = None) -> None:
+                start: float | None = None,
+                response_bytes: int | None = None,
+                daz_timing: dict[str, int] | None = None) -> None:
     """Record one finished tool call (and, on failure, the last error).
 
     *start* is the call's ``time.perf_counter()`` start; with it the call also
     joins the session timeline that splits wall time into tool time and time
-    spent between calls.
+    spent between calls. *response_bytes* is the serialized size of the result
+    the client received. *daz_timing* holds the call's summed ``queue_wait_ms``
+    and ``exec_ms`` from DazScriptServer, when any result reported them.
     """
+    daz_timing = {k: daz_timing.get(k, 0) for k in _TIMING_KEYS} if daz_timing else None
     global _last_error, _started_at  # pylint: disable=global-statement
     with _lock:
         if start is not None:
@@ -98,13 +129,25 @@ def record_call(tool: str, duration_ms: float, error: BaseException | None,
                                    timespec="seconds")
             if len(_calls) < _MAX_INTERVALS:
                 _calls.append((tool, start, start + duration_ms / 1000.0,
-                               error is not None))
+                               error is not None, response_bytes, daz_timing))
         entry = _stats.setdefault(
-            tool, {"calls": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0}
+            tool, {"calls": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0,
+                   "sized": 0, "total_bytes": 0, "max_bytes": 0, "timed": 0,
+                   "total_queue_wait_ms": 0, "max_queue_wait_ms": 0,
+                   "total_exec_ms": 0, "max_exec_ms": 0}
         )
+        if daz_timing is not None:
+            entry["timed"] += 1
+            for key in _TIMING_KEYS:
+                entry["total_" + key] += daz_timing[key]
+                entry["max_" + key] = max(entry["max_" + key], daz_timing[key])
         entry["calls"] += 1
         entry["total_ms"] += duration_ms
         entry["max_ms"] = max(entry["max_ms"], duration_ms)
+        if response_bytes is not None:
+            entry["sized"] += 1
+            entry["total_bytes"] += response_bytes
+            entry["max_bytes"] = max(entry["max_bytes"], response_bytes)
         if error is not None:
             entry["errors"] += 1
             message = str(error) or type(error).__name__
@@ -117,26 +160,86 @@ def record_call(tool: str, duration_ms: float, error: BaseException | None,
             }
 
 
+GAP_NOTE = (
+    "gap_before_ms is the time from the previous tool response to this request: "
+    "a rough proxy for client/model deliberation. It also includes client "
+    "overhead and any human time, and parallel calls in one turn show 0."
+)
+QUEUE_WAIT_NOTE = (
+    "queue_wait_ms and exec_ms come from DazScriptServer, summed over the DAZ "
+    "requests a call made and averaged over the calls that reported them: "
+    "queue_wait_ms is time waiting for DAZ Studio's main thread, exec_ms the "
+    "script's own run time. A large queue_wait_ms with a small exec_ms means "
+    "contention (another script, a render, a modal dialog), not a slow script. "
+    "Absent for tools that made no timed request or on older servers."
+)
+
+
 def performance_stats() -> dict[str, Any]:
-    """Per-tool call counts, error counts and durations for this session."""
+    """Per-tool call counts, errors, durations, response sizes and gaps."""
     with _lock:
-        tools = {
-            name: {
+        gaps = _gaps_by_tool()
+        tools = {}
+        for name, s in sorted(_stats.items()):
+            entry: dict[str, Any] = {
                 "calls": int(s["calls"]),
                 "errors": int(s["errors"]),
                 "total_ms": round(s["total_ms"], 1),
                 "avg_ms": round(s["total_ms"] / s["calls"], 1) if s["calls"] else 0.0,
                 "max_ms": round(s["max_ms"], 1),
             }
-            for name, s in sorted(_stats.items())
-        }
+            if s.get("sized"):
+                entry["response_bytes"] = {
+                    "total": int(s["total_bytes"]),
+                    "avg": round(s["total_bytes"] / s["sized"]),
+                    "max": int(s["max_bytes"]),
+                }
+            if s.get("timed"):
+                for key in _TIMING_KEYS:
+                    entry[key] = {
+                        "total": int(s["total_" + key]),
+                        "avg": round(s["total_" + key] / s["timed"], 1),
+                        "max": int(s["max_" + key]),
+                    }
+            if gaps.get(name):
+                g = gaps[name]
+                entry["gap_before_ms"] = {
+                    "avg": round(sum(g) / len(g), 1),
+                    "max": round(max(g), 1),
+                }
+            tools[name] = entry
         session = _session_summary()
     return {
         "tools": tools,
         "total_calls": sum(t["calls"] for t in tools.values()),
         "total_errors": sum(t["errors"] for t in tools.values()),
         "session": session,
+        "notes": {"gap_before_ms": GAP_NOTE, "queue_wait_ms": QUEUE_WAIT_NOTE},
     }
+
+
+def _call_gaps() -> list[tuple[tuple, float | None]]:
+    """Each call (by start) with ms since the latest earlier response ended.
+
+    None for the first call; 0 when the call started while another was still
+    running (parallel calls in one turn). Caller holds _lock.
+    """
+    out: list[tuple[tuple, float | None]] = []
+    prev_end = None
+    for call in sorted(_calls, key=lambda c: c[1]):
+        start, end = call[1], call[2]
+        out.append((call, None if prev_end is None
+                    else max(0.0, start - prev_end) * 1000.0))
+        prev_end = end if prev_end is None else max(prev_end, end)
+    return out
+
+
+def _gaps_by_tool() -> dict[str, list[float]]:
+    gaps: dict[str, list[float]] = {}
+    for call, gap in _call_gaps():
+        if gap is not None:
+            gaps.setdefault(call[0], []).append(gap)
+    return gaps
 
 
 def _busy_seconds(intervals: list[tuple[float, float]]) -> float:
@@ -164,18 +267,20 @@ def _session_summary() -> dict[str, Any] | None:
     span = last - first
     busy = _busy_seconds([(c[1], c[2]) for c in _calls])
     timeline = []
-    prev_end = None
-    for tool, start, end, failed in sorted(_calls, key=lambda c: c[1]):
+    for (tool, start, end, failed, size, timing), gap in _call_gaps():
         item: dict[str, Any] = {
             "tool": tool,
             "at_s": round(start - first, 2),
             "ms": round((end - start) * 1000.0, 1),
-            "gap_before_s": round(max(0.0, start - prev_end), 2) if prev_end else 0.0,
+            "gap_before_s": round(gap / 1000.0, 2) if gap is not None else 0.0,
         }
+        if size is not None:
+            item["response_bytes"] = size
+        if timing is not None:
+            item.update(timing)
         if failed:
             item["error"] = True
         timeline.append(item)
-        prev_end = end if prev_end is None else max(prev_end, end)
     return {
         "started_at": _started_at,
         "span_s": round(span, 2),
@@ -220,19 +325,33 @@ class SessionStatsMiddleware(Middleware):
         if name in _SELF_TOOLS:
             return await call_next(context)
         arguments = getattr(context.message, "arguments", None)
+        timing: dict[str, int] = {}
+        token = _current_timing.set(timing)
         start = time.perf_counter()
         try:
             result = await call_next(context)
         except Exception as exc:
             record_call(name, (time.perf_counter() - start) * 1000.0, exc, arguments,
-                        start=start)
+                        start=start, response_bytes=len(str(exc).encode("utf-8")),
+                        daz_timing=timing)
             raise
+        finally:
+            _current_timing.reset(token)
         error = None
         if getattr(result, "is_error", False):
             error = RuntimeError(_result_text(result))
         record_call(name, (time.perf_counter() - start) * 1000.0, error, arguments,
-                    start=start)
+                    start=start, response_bytes=_response_bytes(result),
+                    daz_timing=timing)
         return result
+
+
+def _response_bytes(result: Any) -> int | None:
+    """UTF-8 size of the result as serialized JSON (content + structured content)."""
+    try:
+        return len(result.model_dump_json(exclude_none=True).encode("utf-8"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
 
 
 def _result_text(result: Any) -> str:

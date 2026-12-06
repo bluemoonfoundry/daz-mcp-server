@@ -194,3 +194,59 @@ async def test_mood_and_time_of_day(scene):
     assert r["lights_adjusted"] == 2 and r["mood"] == "romantic"
     r = await cl.daz_apply_time_of_day("noon")
     assert r["lights_adjusted"] == 2
+
+
+@pytest.mark.parametrize("mood, intensity, color", [
+    ("noir", 1.0, [235, 235, 240]),
+    ("sepia_flashback", 0.9, [230, 190, 140]),
+    ("Sepia-Flashback", 0.9, [230, 190, 140]),
+])
+async def test_new_mood_presets(scene, mood, intensity, color):
+    r = await cl.daz_set_mood_lighting(mood)
+    assert (r["mood"], r["intensity"], r["color"]) == (
+        mood.lower().replace("_", "-"), intensity, color)
+
+
+def test_golden_hour_means_the_same_as_a_mood_and_a_time_of_day():
+    assert cl.MOOD_PRESETS["golden-hour"] == cl.TIME_OF_DAY_PRESETS["golden-hour"]
+
+
+_Y180 = {"x": 0.0, "y": -1.0, "z": 0.0, "w": 0.0}  # DzQuat (conjugate) of a Y 180 turn
+
+
+async def test_orbit_and_frame_measure_from_a_turned_node_front(scene):
+    """9ca: angle 0 / "in front" follow the way the node faces."""
+    scene.nodes["Genesis 9"].rotation = _Y180
+    r = await cl.daz_orbit_camera_around("Camera 1", "Genesis 9", 200, 0, 0)
+    assert r["position"]["z"] == pytest.approx(-200)
+    r = await cl.daz_frame_camera_to_node("Camera 1", "Genesis 9")
+    assert r["position"]["z"] == pytest.approx(-170 * 2.5)
+
+
+async def test_lighting_preset_lights_a_turned_subject_from_its_front(scene, monkeypatch):
+    monkeypatch.setattr(cl, "DazRenderSettings",
+                        lambda client: SimpleNamespace(set_environment_mode=lambda m: True))
+    monkeypatch.setattr(cl, "get_daz_client", lambda: None)
+    scene.nodes["Genesis 9"].rotation = _Y180
+    await cl.daz_apply_lighting_preset("three-point", "Genesis 9")
+    z = {light.label: light.calls[0][1][2] for _, _, light in scene.created}
+    assert z["Key Light"] < 0 and z["Fill Light"] < 0 and z["Rim Light"] > 0
+
+
+async def test_lighting_preset_hides_style_lights(scene, monkeypatch):
+    """xdc: a preset and a visual style must not pile up."""
+    monkeypatch.setattr(cl, "DazRenderSettings",
+                        lambda client: SimpleNamespace(set_environment_mode=lambda m: True))
+    monkeypatch.setattr(cl, "get_daz_client", lambda: None)
+    style_key = FakeNode("Style_Key", 30)
+    scene.nodes["Style_Key"] = style_key
+    scene.lights_list = [LightInfo(0, "Style_Key", "Style_Key", "DzSpotLight", 30, (0, 0, 0),
+                                   1.0, True)]
+    r = await cl.daz_apply_lighting_preset("butterfly", "Genesis 9")
+    assert style_key.visible is False and r["hiddenLights"] == ["Style_Key"]
+
+
+async def test_noir_mood_points_to_the_visual_style(scene):
+    r = await cl.daz_set_mood_lighting("noir")
+    assert "daz_apply_visual_style" in r["hint"]
+    assert "hint" not in await cl.daz_set_mood_lighting("romantic")

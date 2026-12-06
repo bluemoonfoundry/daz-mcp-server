@@ -7,13 +7,14 @@ geometry lives in this package.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from typing import Any
 
 from dazpy import shot_library as sl
 from dazpy.exceptions import NodeNotFoundError
-from dazpy.math3 import Vec3
-from dazpy.shots import Shot
+from dazpy.math3 import Quat, Vec3
+from dazpy.shots import Framing, Shot
 from fastmcp.exceptions import ToolError
 
 #: MCP shot-type names -> dazpy shot sizes.
@@ -41,14 +42,54 @@ FRAMING_NOTES: dict[str, str] = {
 }
 
 
+def world_yaw(node: Any) -> float:
+    """Where *node* faces, as a yaw in degrees: 0 is world ``+Z``, 90 is ``+X``.
+
+    Genesis figures (and most props) face their own ``+Z``; this reads the
+    node's world rotation, so a turned figure or a turned parent group counts.
+    Falls back to the node's ``+X`` when ``+Z`` points straight up or down,
+    and to 0 when the rotation cannot be read.
+    """
+    q = getattr(node, "rotation", None)
+    if isinstance(q, dict) and all(isinstance(q.get(k), (int, float)) for k in "xyzw"):
+        rot = Quat.from_dz(q)  # a DzQuat is the conjugate of the usual quaternion
+        for axis, flat in ((Vec3(0.0, 0.0, 1.0), lambda v: (v.x, v.z)),
+                           (Vec3(1.0, 0.0, 0.0), lambda v: (-v.z, v.x))):
+            sx, cz = flat(rot.rotate(axis))
+            if math.hypot(sx, cz) > 1e-6:
+                return math.degrees(math.atan2(sx, cz))
+    return 0.0
+
+
+def ahead(root: Vec3, facing: float, distance: float) -> Vec3:
+    """The point *distance* in front of *root* for a subject facing yaw *facing*."""
+    a = math.radians(facing)
+    return root + Vec3(math.sin(a) * distance, 0.0, math.cos(a) * distance)
+
+
+def relative_angle(azimuth: float, facing: float) -> float:
+    """*azimuth* (world) as an angle from a subject's front, in -180..180."""
+    return (azimuth - facing + 180.0) % 360.0 - 180.0
+
+
+def turn(shot: Shot, facing: float) -> Shot:
+    """*shot* with its framing azimuth measured from a subject facing *facing*."""
+    if facing and isinstance(shot.camera, Framing):
+        return replace(shot, camera=replace(shot.camera,
+                                            azimuth_deg=shot.camera.azimuth_deg + facing))
+    return shot
+
+
 @dataclass
 class Subject:
-    """A scene node resolved for framing: its label, root point and whether it is a figure."""
+    """A scene node resolved for framing: its label, root point, whether it is a
+    figure, and the yaw it faces (:func:`world_yaw`)."""
 
     label: str
     root: Vec3
     is_figure: bool
     center: Vec3
+    facing: float = 0.0
 
     @property
     def focus_point(self) -> Vec3:
@@ -87,7 +128,8 @@ def subject(scene: Any, label: str) -> Subject:
         root = pos if is_figure else Vec3(cx, mn["y"], cz)
     else:
         root, center = pos, pos
-    return Subject(label=label, root=root, is_figure=is_figure, center=center)
+    return Subject(label=label, root=root, is_figure=is_figure, center=center,
+                   facing=world_yaw(node))
 
 
 def camera(scene: Any, label: str) -> Any:
@@ -106,14 +148,14 @@ def camera_pose(cam: Any) -> tuple[Vec3, dict]:
 
 
 def horizontal_view(cam_pos: Vec3, target: Vec3, minimum: float = 50.0,
-                    fallback: float = 250.0) -> tuple[float, float]:
+                    fallback: float = 250.0, facing: float = 0.0) -> tuple[float, float]:
     """``(azimuth_deg, horizontal distance)`` of a camera around *target*;
-    a camera closer than *minimum* gets *fallback* distance on the ``+Z`` side."""
-    import math
+    a camera closer than *minimum* gets *fallback* distance in front of a
+    subject facing yaw *facing*."""
     dx, dz = cam_pos.x - target.x, cam_pos.z - target.z
     dist = math.hypot(dx, dz)
     if dist < minimum:
-        return 0.0, fallback
+        return facing, fallback
     return math.degrees(math.atan2(dx, dz)), dist
 
 
@@ -154,7 +196,7 @@ _AHEAD = "_view"  # stand-in actor for "where the subject looks" when there is n
 def orbit_position(target: Vec3, azimuth: float, elevation: float, distance: float,
                    focal_length: float = 50.0) -> Vec3:
     """Camera position *distance* from *target* at the given angles (dazpy framing math)."""
-    from dazpy.shots import Framing, framing_transform
+    from dazpy.shots import framing_transform
     framing = Framing(subjects=(target,), azimuth_deg=azimuth, elevation_deg=elevation,
                       distance_cm=distance)
     return framing_transform([(target, False)], framing, focal_length)[0]
@@ -162,7 +204,7 @@ def orbit_position(target: Vec3, azimuth: float, elevation: float, distance: flo
 
 def pose(shot: Shot, positions: dict[str, Vec3]) -> tuple[Vec3, Vec3]:
     """``(camera position, aim point)`` of a static *shot*, without touching the scene."""
-    from dazpy.shots import Framing, framing_transform
+    from dazpy.shots import framing_transform
     c = shot.camera
     if isinstance(c, Framing):
         points = [(positions[s], True) if isinstance(s, str) else (s, False) for s in c.subjects]
@@ -179,25 +221,23 @@ def size_shot(shot_type: str, key: str, positions: dict[str, Vec3], *,
               partner: str | None = None, focal_length: float | None = None,
               distance: float | None = None, azimuth: float = 0.0,
               elevation: float | None = None, composition: str = "center",
-              shot_id: str | None = None, **shot_kw: Any) -> Shot:
+              shot_id: str | None = None, facing: float = 0.0, **shot_kw: Any) -> Shot:
     """A dazpy :class:`Shot` for an MCP *shot_type* on subject *key*.
 
-    Sizes are a :class:`~dazpy.shots.Framing` at *azimuth* (0 = the subject's
-    front, ``+Z``). ``"two-shot"`` frames *key* and *partner* from the side of
+    Sizes are a :class:`~dazpy.shots.Framing` at *azimuth* from the subject's
+    front, where the subject faces world yaw *facing* (:func:`world_yaw`).
+    ``"two-shot"`` frames *key* and *partner* from the side of
     the line between them; ``"over-shoulder"`` looks over *partner*'s
     shoulder onto *key*. Without a partner, a two-shot falls back to a
     medium-wide single and an over-shoulder looks over *key*'s own shoulder
     in the direction it faces.
     """
-    from dataclasses import replace
-
-    from dazpy.shots import Framing, Lens
+    from dazpy.shots import Lens
     lens = Lens(focal_length=focal_length) if focal_length else None
     if shot_type == "over-shoulder":
         if partner is None:
             root = positions[key]
-            ahead = root + Vec3(0.0, 0.0, 150.0)  # Genesis figures face +Z
-            line = sl.LineOfAction(key, _AHEAD, root, ahead)
+            line = sl.LineOfAction(key, _AHEAD, root, ahead(root, facing, 150.0))
             shot = sl.over_the_shoulder(line, key, _AHEAD, lens=lens,
                                         id=shot_id or sl.shot_name("ots", key, tag="view"))
         else:
@@ -209,7 +249,8 @@ def size_shot(shot_type: str, key: str, positions: dict[str, Vec3], *,
         shot = sl.two_shot(line, lens=lens, id=shot_id)
         return replace(shot, **shot_kw) if shot_kw else shot
     size = SHOT_TYPES.get(shot_type, "medium_wide")
-    framing = Framing(subjects=(key,), size=size, azimuth_deg=azimuth, elevation_deg=elevation,
+    framing = Framing(subjects=(key,), size=size, azimuth_deg=azimuth + facing,
+                      elevation_deg=elevation,
                       composition=composition, distance_cm=distance)
     return Shot(id=shot_id or sl.shot_name(size, key), camera=framing,
                 lens=lens or Lens(focal_length=SIZE_LENSES[size]), **shot_kw)

@@ -222,15 +222,41 @@ VISUAL_STYLES: dict[str, tuple[float, float, float, float, float, float, str]] =
                     "Natural-feeling, moderate contrast — realistic interview look"),
     "fantasy": (3500, 0.4, 1.2, 35, -145, 0.7,
                 "Ethereal, glowing rim, soft key — fantasy/magical"),
+    "horror-underlight": (3000, 0.05, 0.3, 0, -160, 0.2,
+                          "Key from below the face, almost no fill — campfire/horror"),
 }
+
+# Key light height relative to the subject point (cm); styles not listed use 60.
+# The subject point sits 130 cm above the node, so -110 puts the key near the floor.
+KEY_HEIGHT: dict[str, float] = {"horror-underlight": -110.0}
+
+
+#: Lights daz_apply_lighting_preset creates, and the ones daz_apply_visual_style
+#: creates. Each tool hides the other's, so a style and a preset don't pile up.
+PRESET_RIG_LABELS = frozenset({"Key Light", "Fill Light", "Rim Light"})
+STYLE_RIG_LABELS = frozenset({"Style_Key", "Style_Fill", "Style_Rim"})
+
+
+def set_rig_visibility(scene: Any, hide: frozenset[str],
+                       show: frozenset[str] = frozenset()) -> list[str]:
+    """Hide the visible scene lights labelled in *hide* and show the hidden ones
+    labelled in *show*; returns the labels hidden."""
+    hidden = []
+    for info in scene.light_info():
+        if info.label in hide and info.on:
+            scene.resolve_node(str(info.element_id)).visible = False
+            hidden.append(info.label)
+        elif info.label in show and not info.on:
+            scene.resolve_node(str(info.element_id)).visible = True
+    return hidden
 
 
 def _place(scene: Any, label: str, subject: dict, angle: float, height: float, dist: float,
            flux: float, softness: float) -> None:
     light, _ = _get_or_create_light(scene, label, "spot", True)
-    rad = math.radians(angle)
+    rad = math.radians(angle + subject.get("facing", 0.0))  # 0 = the subject's front
     light.set_position(subject["x"] + dist * math.sin(rad), height,
-                       subject["z"] - dist * math.cos(rad))
+                       subject["z"] + dist * math.cos(rad))
     light.aim_at(subject["x"], subject["y"], subject["z"])
     light.set_numeric_property("Flux", float(flux))
     light.set_numeric_property("Shadow Softness", float(softness))
@@ -242,11 +268,16 @@ def visual_style(name: str, subject_label: str | None, intensity: float) -> dict
     scene = get_scene()
     subject = {"x": 0.0, "y": 130.0, "z": 0.0}
     if subject_label:
-        pos = scene.resolve_node(subject_label).position
-        subject = {"x": pos["x"], "y": pos["y"] + 130.0, "z": pos["z"]}
+        from ._shots import world_yaw  # pylint: disable=import-outside-toplevel
+        node = scene.resolve_node(subject_label)
+        pos = node.position
+        subject = {"x": pos["x"], "y": pos["y"] + 130.0, "z": pos["z"],
+                   "facing": world_yaw(node)}
+    hidden = set_rig_visibility(scene, PRESET_RIG_LABELS, STYLE_RIG_LABELS)
     key = round(style[0] * intensity)
     flux = {"key": key, "fill": round(key * style[1]), "rim": round(key * style[2])}
-    _place(scene, "Style_Key", subject, style[3], subject["y"] + 60, 250, key, style[5])
+    key_height = subject["y"] + KEY_HEIGHT.get(name, 60.0)
+    _place(scene, "Style_Key", subject, style[3], key_height, 250, key, style[5])
     _place(scene, "Style_Fill", subject, style[3] - 120, subject["y"] + 20, 300, flux["fill"],
            min(1.0, style[5] + 0.2))
     _place(scene, "Style_Rim", subject, style[4], subject["y"] + 80, 200, flux["rim"], style[5])
@@ -254,6 +285,7 @@ def visual_style(name: str, subject_label: str | None, intensity: float) -> dict
     return {
         "styleName": name, "description": style[6], "intensity": intensity,
         "subject": subject_label,
+        "hiddenLights": hidden,
         "environmentMode": 3 if env else "unchanged (no environment node yet)",
         "lights": [{"role": "key", "label": "Style_Key", "flux": key, "angle": style[3]},
                    {"role": "fill", "label": "Style_Fill", "flux": flux["fill"],

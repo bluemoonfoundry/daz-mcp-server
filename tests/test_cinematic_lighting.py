@@ -49,6 +49,10 @@ class FakeScene:
                       "Alice": FakeLight("Alice")}
         self.nodes["Alice"].position = {"x": 10.0, "y": 0.0, "z": 0.0}
         self.created = []
+        self.lights_list = []
+
+    def light_info(self):
+        return list(self.lights_list)
 
     def resolve_node(self, ref):
         for n in self.nodes.values():
@@ -156,3 +160,41 @@ async def test_visual_style(scene):
     assert key.props == {"Flux": 4000.0, "Shadow Softness": 0.1}
     assert key.calls[-1] == ("aim", (10.0, 130.0, 0.0))
     assert r["lightingRatios"]["key"] == 4000 and r["environmentMode"] == 3
+
+
+async def test_horror_underlight_puts_the_key_below_the_subject(scene):
+    r = await cinematic_look.daz_apply_visual_style("horror_underlight", "Alice", 1.0)
+    key = scene.nodes["Style_Key"]
+    pos = next(c[1] for c in key.calls if c[0] == "pos")
+    aim = key.calls[-1][1]
+    assert pos[1] == pytest.approx(aim[1] - 110.0)  # 110 cm under the aim point
+    assert r["styleName"] == "horror-underlight"
+    assert r["lightingRatios"]["fill"] == 150  # 3000 * 0.05: almost no fill
+    noir = await cinematic_look.daz_apply_visual_style("noir", "Alice", 1.0)
+    assert noir["styleName"] == "noir"
+
+
+@pytest.mark.parametrize("rotation, front", [(None, 1), ({"x": 0.0, "y": -1.0, "z": 0.0, "w": 0.0}, -1)])
+async def test_visual_style_key_and_fill_light_the_front(scene, rotation, front):
+    """xdc: key and fill sat behind the subject."""
+    if rotation:
+        scene.nodes["Alice"].rotation = rotation
+    await cinematic_look.daz_apply_visual_style("noir", "Alice", 1.0)
+    for label in ("Style_Key", "Style_Fill"):
+        pos = next(c[1] for c in scene.nodes[label].calls if c[0] == "pos")
+        assert pos[2] * front > 0, label
+    rim = next(c[1] for c in scene.nodes["Style_Rim"].calls if c[0] == "pos")
+    assert rim[2] * front < 0
+
+
+async def test_visual_style_hides_an_earlier_lighting_preset_rig(scene):
+    """xdc: Key/Fill/Rim Light from daz_apply_lighting_preset stayed on under a style."""
+    from dazpy import LightInfo
+    rim = FakeLight("Rim Light")
+    scene.nodes["Rim Light"] = rim
+    scene.lights_list = [LightInfo(0, "Rim Light", "Rim_Light", "DzSpotLight", "Rim Light",
+                                   (0, 0, 0), 1.0, True),
+                         LightInfo(1, "Key", "Key", "DzSpotLight", "Key", (0, 0, 0), 1.0, True)]
+    r = await cinematic_look.daz_apply_visual_style("noir", "Alice", 1.0)
+    assert rim.visible is False and not hasattr(scene.nodes["Key"], "visible")
+    assert r["hiddenLights"] == ["Rim Light"]

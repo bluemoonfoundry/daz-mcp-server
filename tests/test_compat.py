@@ -92,7 +92,7 @@ def test_daz_status_includes_compatibility():
     from daz_mcp_server.tools import utility
 
     client = MagicMock()
-    client.status = AsyncMock(return_value={"running": True, "version": "2.12.0"})
+    client.health = AsyncMock(return_value={"running": True, "version": "2.12.0"})
     client.capabilities = AsyncMock(return_value={})
     with patch.object(utility, "get_async_daz_client", return_value=client):
         result = asyncio.run(utility.daz_status())
@@ -162,7 +162,7 @@ def test_lifespan_wires_async_client(monkeypatch):
         async def __aexit__(self, *exc):
             return None
 
-    monkeypatch.setattr(_mcp, "AsyncDazClient", FakeClient)
+    monkeypatch.setattr(_mcp, "TimedAsyncDazClient", FakeClient)
     monkeypatch.setattr(_mcp, "_register_scripts", AsyncMock())
 
     async def run():

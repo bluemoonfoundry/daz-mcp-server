@@ -14,6 +14,8 @@ from dazpy.shots import CAMERA_ANGLES, Framing, Lens, Placement, Shot, apply_sho
 from dazpy import DazRenderSettings
 from dazpy.exceptions import PropertyNotFoundError
 
+from .._cinematic_lighting import STYLE_RIG_LABELS, set_rig_visibility
+
 from .._annotations import CREATE, EDIT, READ_ONLY
 from .._mcp import mcp
 from .._client import get_daz_client, get_scene
@@ -32,6 +34,10 @@ MOOD_PRESETS: dict[str, dict[str, Any]] = {
     "golden-hour":  {"intensity": 1.2,  "color": [255, 200, 100]},  # golden warm
     "mysterious":   {"intensity": 0.5,  "color": [150, 150, 200]},  # cool blue
     "peaceful":     {"intensity": 0.8,  "color": [255, 220, 180]},  # soft warm
+    # Near-neutral cold white: reads cleanly in a black-and-white grade. Pair with
+    # daz_apply_visual_style("noir") for the hard key and missing fill.
+    "noir":         {"intensity": 1.0,  "color": [235, 235, 240]},
+    "sepia-flashback": {"intensity": 0.9, "color": [230, 190, 140]},  # faded warm brown
 }
 
 TIME_OF_DAY_PRESETS: dict[str, dict[str, Any]] = {
@@ -145,8 +151,11 @@ def _place_preset_light(scene: Any, spec: tuple, center: dict, radius: float, he
 def _apply_lighting_preset(preset: str, subject_label: str | None) -> dict[str, Any]:
     scene = get_scene()
     center, height = {"x": 0.0, "y": 150.0, "z": 0.0}, 170.0
+    facing = 0.0
     if subject_label:
-        box = scene.resolve_node(subject_label).bounding_box()
+        node = scene.resolve_node(subject_label)
+        facing = _shots.world_yaw(node)
+        box = node.bounding_box()
         if box:
             center = {k: (box["min"][k] + box["max"][k]) / 2 for k in "xyz"}
             height = box["max"]["y"] - box["min"]["y"]
@@ -157,10 +166,13 @@ def _apply_lighting_preset(preset: str, subject_label: str | None) -> dict[str, 
     for old in scene.light_info():  # replace a previous run's lights
         if old.label in labels:
             scene.resolve_node(str(old.element_id)).delete()
+    hidden = set_rig_visibility(scene, STYLE_RIG_LABELS)
     aim = (center["x"], face_y, center["z"])
-    created = [_place_preset_light(scene, d, center, radius, height, aim) for d in defs]
+    created = [_place_preset_light(scene, (*d[:2], d[2] + facing, *d[3:]), center, radius,
+                                   height, aim) for d in defs]
     env_set = DazRenderSettings(get_daz_client()).set_environment_mode("scene_only")
     return {"preset": preset, "subject": subject_label, "lights_created": created,
+            "hiddenLights": hidden,
             "environment_mode": "Scene Only (3)" if env_set else
             "unchanged (no environment node yet; it is created by the first Iray render)"}
 
@@ -211,7 +223,7 @@ async def daz_orbit_camera_around(
         camera_label: Display label of the camera to position.
         target_label: Display label of the target node to orbit around.
         distance: Distance from target in centimeters (default: 200).
-        angle_horizontal: Horizontal angle in degrees, 0=front/+Z, 90=right/+X (default: 45).
+        angle_horizontal: Horizontal angle in degrees, 0=the target's front, 90=its +X side (default: 45).
         angle_vertical: Vertical angle in degrees, positive=above, negative=below (default: 15).
 
     Returns:
@@ -223,7 +235,7 @@ async def daz_orbit_camera_around(
 
     Note:
         Angles use spherical coordinates:
-        - Horizontal: 0°=front(+Z), 90°=right(+X), 180°=back(-Z), -90°=left(-X)
+        - Horizontal, from the target's front: 0°=front, 90°=its +X side, 180°=back
         - Vertical: positive=above horizon, negative=below
 
         Camera is automatically aimed at the target's world position after positioning.
@@ -233,7 +245,8 @@ async def daz_orbit_camera_around(
         cam = scene.resolve_node(camera_label)
         target = scene.resolve_node(target_label)
         t = target.position
-        h, v = math.radians(angle_horizontal), math.radians(angle_vertical)
+        h = math.radians(angle_horizontal + _shots.world_yaw(target))
+        v = math.radians(angle_vertical)
         pos = {"x": t["x"] + distance * math.cos(v) * math.sin(h),
                "y": t["y"] + distance * math.sin(v),
                "z": t["z"] + distance * math.cos(v) * math.cos(h)}
@@ -255,7 +268,7 @@ async def daz_frame_camera_to_node(
 
     Positions the camera to frame the specified node in view. Calculates the
     node's bounding box and positions the camera at an appropriate distance
-    to show the entire object. Camera is positioned in front (+Z) and aimed
+    to show the entire object. Camera is positioned in front of the node and aimed
     at the node's center.
 
     Args:
@@ -274,7 +287,7 @@ async def daz_frame_camera_to_node(
 
     Note:
         - Auto-calculated distance is 2.5x the largest bounding box dimension
-        - Camera is positioned in front of the node (+Z direction)
+        - Camera is positioned in front of the node
         - Camera is aimed at the center of the node's bounding box
         - Useful for automatically framing objects of varying sizes
     """
@@ -288,7 +301,9 @@ async def daz_frame_camera_to_node(
         center = {k: (box["min"][k] + box["max"][k]) / 2 for k in "xyz"}
         size = {k: box["max"][k] - box["min"][k] for k in "xyz"}
         dist = distance if distance is not None else max(size.values()) * 2.5
-        pos = {"x": center["x"], "y": center["y"], "z": center["z"] + dist}
+        front = _shots.ahead(Vec3(center["x"], center["y"], center["z"]),
+                             _shots.world_yaw(node), dist)
+        pos = {"x": front.x, "y": front.y, "z": front.z}
         cam.set_position(pos["x"], pos["y"], pos["z"])
         cam.aim_at(center["x"], center["y"], center["z"])
         return {"success": True, "camera": cam.describe().label,
@@ -406,6 +421,7 @@ async def daz_apply_lighting_preset(
                 {"label": "Key Light", "type": "DzSpotLight",
                  "position": {"x": 150, "y": 180, "z": 150}, "flux": 2000}
             ],
+            "hiddenLights": ["Style_Key"],
             "environment_mode": "Scene Only (3)"
         }
     """
@@ -423,7 +439,7 @@ async def daz_apply_composition_rule(
     """Position camera so subject is framed according to a photography composition rule.
 
     The camera keeps its current direction and distance from the subject
-    (250 cm on the subject's +Z side if it is closer than 50 cm) and its lens;
+    (250 cm in front of the subject if it is closer than 50 cm) and its lens;
     it turns so the subject's eyes (a prop's centre) land on the rule's
     position. Built with ``dazpy.shot_library.compose_aim``.
 
@@ -450,7 +466,8 @@ async def daz_apply_composition_rule(
         cam = _shots.camera(scene, camera_label)
         lens = Lens(focal_length=cam.focal_length or 50.0)
         target = subj.focus_point
-        azimuth, distance = _shots.horizontal_view(Vec3.from_dict(cam.position), target)
+        azimuth, distance = _shots.horizontal_view(Vec3.from_dict(cam.position), target,
+                                                     facing=subj.facing)
         position = _shots.orbit_position(target, azimuth, elevation, distance, lens.focal_length)
         aim = sl.compose_aim(position, target, screen_x, lens.focal_length)
         shot = Shot(id=sl.shot_name("medium", subject_label, tag=rule), lens=lens,
@@ -472,7 +489,7 @@ async def daz_frame_shot(
     """Frame camera to subject using a standard cinematic shot type.
 
     Fits the shot size to the camera's current lens (``dazpy.shots.Framing``):
-    the camera stands in front of the subject (Genesis figures face +Z) at the
+    the camera stands in front of the subject (the way it faces) at the
     distance where the size fills the frame height, aimed at the size's
     height on a standing figure. A prop is framed around its centre.
 
@@ -505,7 +522,7 @@ async def daz_frame_shot(
         target = subject_label if subj.is_figure else subj.center
         positions = {subject_label: subj.root}
         shot = Shot(id=sl.shot_name(size, subject_label), lens=lens,
-                    camera=Framing(subjects=(target,), size=size))
+                    camera=Framing(subjects=(target,), size=size, azimuth_deg=subj.facing))
         apply_shot(scene, shot, camera=cam, subjects=positions)
         position = sl.camera_position(shot, positions)
         _, aim = framing_transform([(subj.root, True) if subj.is_figure else (subj.center, False)],
@@ -526,7 +543,7 @@ async def daz_apply_camera_angle(
     """Apply a standard camera angle preset relative to a subject.
 
     Keeps the camera's current direction and distance from the subject (250 cm
-    on the subject's +Z side if it is closer than 50 cm) and its lens, and
+    in front of the subject if it is closer than 50 cm) and its lens, and
     aims at the subject's eyes (a prop's centre). Built with
     ``dazpy.shot_library``.
 
@@ -540,7 +557,7 @@ async def daz_apply_camera_angle(
             - "dutch-angle"    — Eye level, rolled 15° about the lens axis (unsettling, tense)
             - "overhead"       — Directly above (bird's-eye view)
             - "worms-eye"      — 45° below the eyes looking up
-            - "over-shoulder"  — Behind the subject's shoulder, looking where they face (+Z)
+            - "over-shoulder"  — Behind the subject's shoulder, looking where they face
 
     Returns:
         Dict with camera, subject, angle, camera_position, descriptive note and
@@ -556,10 +573,11 @@ async def daz_apply_camera_angle(
         cam = _shots.camera(scene, camera_label)
         lens = Lens(focal_length=cam.focal_length or 50.0)
         target = subj.focus_point
-        azimuth, distance = _shots.horizontal_view(Vec3.from_dict(cam.position), target)
+        azimuth, distance = _shots.horizontal_view(Vec3.from_dict(cam.position), target,
+                                                     facing=subj.facing)
         if angle == "over-shoulder":
             view = "_view"
-            ahead = subj.root + Vec3(0.0, 0.0, distance)  # Genesis figures face +Z
+            ahead = _shots.ahead(subj.root, subj.facing, distance)
             line = sl.LineOfAction(subject_label, view, subj.root, ahead)
             shot = sl.over_the_shoulder(line, subject_label, view, lens=lens)
         else:
@@ -753,9 +771,12 @@ async def daz_set_mood_lighting(
         golden-hour  - Rich golden warm (intensity 1.2)
         mysterious   - Cool blue, mid-dim (intensity 0.5)
         peaceful     - Soft warm (intensity 0.8)
+        noir         - Neutral cold white for a B&W grade (intensity 1.0)
+        sepia-flashback - Faded warm brown (intensity 0.9)
+    For noir contrast or a horror underlight, use daz_apply_visual_style.
 
     Args:
-        mood: One of the mood names listed above.
+        mood: One of the mood names listed above (``_`` works for ``-``).
         figure_label: Optional figure label to aim-check. Currently unused by the
                       DazScript; reserved for future per-figure filtering.
 
@@ -767,15 +788,20 @@ async def daz_set_mood_lighting(
             "color": [255, 200, 150]
         }
     """
+    mood = mood.strip().lower().replace("_", "-")
     if mood not in MOOD_PRESETS:
         valid = ", ".join(f'"{k}"' for k in MOOD_PRESETS)
         raise ToolError(f"Unknown mood '{mood}'. Valid moods: {valid}")
 
     preset = MOOD_PRESETS[mood]
-    preset = MOOD_PRESETS[mood]
     adjusted = await run_tool(lambda: _tint_lights(preset["intensity"], preset["color"]))
-    return {"mood": mood, "lights_adjusted": adjusted, "intensity": preset["intensity"],
-            "color": list(preset["color"])}
+    out = {"mood": mood, "lights_adjusted": adjusted, "intensity": preset["intensity"],
+           "color": list(preset["color"])}
+    if mood == "noir":
+        out["hint"] = ("This only tints the existing lights a cold white. For noir contrast "
+                       "(hard key, almost no fill) call daz_apply_visual_style('noir', "
+                       "subject_label).")
+    return out
 
 
 @mcp.tool(annotations=EDIT)
@@ -814,7 +840,6 @@ async def daz_apply_time_of_day(
         valid = ", ".join(f'"{k}"' for k in TIME_OF_DAY_PRESETS)
         raise ToolError(f"Unknown time_of_day '{time_of_day}'. Valid values: {valid}")
 
-    preset = TIME_OF_DAY_PRESETS[time_of_day]
     preset = TIME_OF_DAY_PRESETS[time_of_day]
     adjusted = await run_tool(lambda: _tint_lights(preset["intensity"], preset["color"]))
     return {"time_of_day": time_of_day, "lights_adjusted": adjusted,

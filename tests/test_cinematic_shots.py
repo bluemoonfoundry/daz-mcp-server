@@ -439,3 +439,58 @@ async def test_create_scene_builds_cameras_with_dazpy(scene, monkeypatch, scene_
     assert [n for n, _ in scene.created] == ids
     none = await cinematic_performance.daz_create_scene("portrait", ["Ghost"])
     assert none["cameras"] == [] and "Ghost" in none["suggestions"][-1]
+
+
+async def test_frame_shot_follows_a_turned_figure(scene):
+    """9ca: a figure at Y 180 faces -Z, so the camera goes on its -Z side."""
+    scene.nodes["Alice"].rotation = {"x": 0.0, "y": -1.0, "z": 0.0, "w": 0.0}  # DzQuat, Y 180
+    await camera_light.daz_frame_shot("Camera 1", "Alice", "close-up")
+    assert pos_of(scene.cameras["Camera 1"]).z < 0
+
+
+def _turn(node, yaw_deg):
+    """Give a fake node a world rotation of Y *yaw_deg*, as a DzQuat (the conjugate)."""
+    h = math.radians(yaw_deg) / 2
+    node.rotation = {"x": 0.0, "y": -math.sin(h), "z": 0.0, "w": math.cos(h)}
+
+
+def test_world_yaw_reads_the_dzquat_conjugate():
+    from daz_mcp_server import _shots
+    node = FakeNode((0, 0, 0))
+    assert _shots.world_yaw(node) == 0.0  # no rotation readable
+    for yaw in (30.0, 90.0, -120.0):
+        _turn(node, yaw)
+        assert _shots.world_yaw(node) == pytest.approx(yaw)
+
+
+async def test_coverage_and_plan_follow_a_turned_figure(scene):
+    """9ca: Alice at Y 180 faces -Z; every front camera goes on her -Z side."""
+    _turn(scene.nodes["Alice"], 180.0)
+    await cinematic_camera.daz_setup_shot_coverage("Alice", "standard")
+    assert scene.created and all(pos_of(cam).z < 0 for _, cam in scene.created)
+    plan = await cinematic_camera.daz_plan_shot("close-up", "Alice", composition_rule="center-frame")
+    cam = plan["recommendations"]["camera"]
+    assert cam["position"]["z"] < 0 and cam["horizontalAngle"] == pytest.approx(0.0, abs=0.1)
+
+
+async def test_storyboard_angle_is_from_a_turned_subject_front(scene):
+    _turn(scene.nodes["Alice"], 180.0)
+    await cinematic_camera.daz_create_storyboard("T", [
+        {"shotType": "close-up", "subjectLabel": "Alice", "angle": 90}])
+    p = pos_of(scene.created[0][1])
+    assert p.x < 0 and abs(p.z) < 1e-6  # her own +X side is world -X
+
+
+async def test_over_shoulder_angle_looks_where_a_turned_figure_faces(scene):
+    _turn(scene.nodes["Alice"], 90.0)  # faces +X
+    await camera_light.daz_apply_camera_angle("Camera 1", "Alice", "over-shoulder")
+    p, aim = pos_of(scene.cameras["Camera 1"]), aim_of(scene.cameras["Camera 1"])
+    assert p.x < -50 and abs(p.z) < abs(p.x)  # behind her on the -X side
+    assert aim.x - p.x > abs(aim.z - p.z)  # looking mostly along +X
+
+
+async def test_push_in_sequence_starts_in_front_of_a_turned_figure(scene):
+    _turn(scene.nodes["Alice"], 180.0)
+    await cinematic_camera.daz_create_shot_sequence("push-in", ["Alice"], duration=48)
+    keys = scene.created[0][1].call("set_position_at_frame")
+    assert keys and all(k[-1] < 0 for k in keys)  # z of every key

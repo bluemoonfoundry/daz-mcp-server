@@ -177,8 +177,9 @@ class _FakeStatusClient:
     def __init__(self, caps=CAPS, caps_error=None):
         self.caps, self.caps_error = caps, caps_error
 
-    async def status(self):
-        return {"running": True, "version": "2.17.0"}
+    async def health(self):
+        return {"running": True, "version": "2.17.0", "main_thread_state": "ready",
+                "modal": {"active": False}}
 
     async def capabilities(self):
         if self.caps_error:
@@ -208,3 +209,24 @@ async def test_status_without_capabilities_route(monkeypatch):
     r = await utility.daz_status()
     assert r["running"] is True
     assert r["capabilities"] is None and "capabilities" in r["capabilities_note"]
+
+
+async def test_status_reads_health_with_the_main_thread_state(monkeypatch):
+    monkeypatch.setattr(utility, "get_async_daz_client", lambda: _FakeStatusClient())
+    r = await utility.daz_status()
+    assert r["main_thread_state"] == "ready" and r["modal"] == {"active": False}
+
+
+async def test_status_falls_back_to_status_on_a_plugin_without_health(monkeypatch):
+    from dazpy.exceptions import ServerResponseError
+
+    class Old(_FakeStatusClient):
+        async def health(self):
+            raise ServerResponseError("Not found", status_code=404)
+
+        async def status(self):
+            return {"running": True, "version": "2.0.0"}
+
+    monkeypatch.setattr(utility, "get_async_daz_client", lambda: Old())
+    r = await utility.daz_status()
+    assert r["version"] == "2.0.0" and "main_thread_state" not in r
